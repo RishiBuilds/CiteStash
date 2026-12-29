@@ -4,7 +4,9 @@
 
 ## Why CiteStash?
 
-AI agents often re-read the same files for every task, and their answers can be hard to verify. CiteStash aims to fix both:
+AI agents often re-read the same files for every task, and their answers can be hard to verify.
+
+CiteStash aims to fix both:
 
 - **Extract once, reuse often.** Files are parsed once and indexed, not reprocessed for every query.
 - **Local-first.** Your files and index stay on your machine.
