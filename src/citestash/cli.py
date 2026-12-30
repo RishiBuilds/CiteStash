@@ -10,14 +10,14 @@ from pathlib import Path
 
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
 from .docx_extract import DOCX_EXTRACTORS, DOCXError
-from .image_ocr import OCRError, image_extractors
+from .image_ocr import EXTENSIONS, OCRError, ocr_resolver
 from .json_extract import (
     JSON_EXTRACTORS,
     DuplicateKeyError,
     JSONDepthError,
     NonFiniteNumberError,
 )
-from .pdf_extract import PDF_EXTRACTORS, PDFError
+from .pdf_extract import PDFError, pdf_extractor
 from .pptx_extract import PPTX_EXTRACTORS, PPTXError
 from .scans import FileCounts, scan_root
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
@@ -103,17 +103,18 @@ def _import(folder: Path, vault: Path) -> int:
         if (root / "vault.sqlite3").exists(follow_symlinks=False):
             raise ValueError("Cannot import a vault directory")
         with open_vault(directory) as db:
+            ocr = ocr_resolver(root, _default_vault().parent / "tools" / "ocr")
             result = scan_root(
                 db,
                 root,
                 TEXT_EXTRACTORS
                 | CSV_EXTRACTORS
                 | JSON_EXTRACTORS
-                | PDF_EXTRACTORS
+                | {".pdf": lambda: pdf_extractor(ocr())}
                 | DOCX_EXTRACTORS
                 | PPTX_EXTRACTORS
                 | XLSX_EXTRACTORS
-                | image_extractors(root, _default_vault().parent / "tools" / "ocr"),
+                | dict.fromkeys(EXTENSIONS, lambda: ocr().image()),
                 max_bytes=MAX_BYTES,
                 report=_report,
                 progress=counts,
@@ -173,7 +174,7 @@ def main() -> int:
     ingest = commands.add_parser(
         "import",
         help="Import documents, spreadsheets and standalone images",
-        description="Import TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX, XLSX and images up to 16 MiB each. Image OCR needs local Tesseract.",
+        description="Import TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX, XLSX and images up to 16 MiB each. Images and textless PDF pages need local Tesseract.",
     )
     ingest.add_argument("folder", type=Path)
     ingest.add_argument(

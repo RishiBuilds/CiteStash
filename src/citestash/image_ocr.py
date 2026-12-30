@@ -11,12 +11,13 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from .hashing import extraction_fingerprint
+from .hashing import ExtractionFingerprint, extraction_fingerprint
 from .revisions import Passage
 from .scans import Extractor
 
 MAX_PIXELS = 20_000_000
 TIMEOUT = 30
+DPI = 300
 FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "TIFF", "GIF")
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif")
 
@@ -108,6 +109,11 @@ class Engine:
 
     def extract(self, data: bytes) -> Iterator[Passage]:
         pixels, size = _image(data)
+        yield from self.recognize(pixels, size, timeout=TIMEOUT)
+
+    def recognize(
+        self, pixels: bytes, size: tuple[int, int], *, timeout: float
+    ) -> Iterator[Passage]:
         tsv = _run(
             self.executable,
             [
@@ -120,17 +126,32 @@ class Engine:
                 "--psm",
                 "6",
                 "--dpi",
-                "300",
+                str(DPI),
                 "-c",
                 "tessedit_create_tsv=1",
             ],
             pixels=pixels,
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
         yield from _lines(tsv, *size)
 
 
-def _configure(home: Path, root: Path, languages: str) -> Extractor:
+@dataclass(frozen=True)
+class OCR:
+    profile: ExtractionFingerprint
+    engine: Engine | None
+    error: str = ""
+
+    def require_engine(self) -> Engine:
+        if self.engine is None:
+            raise OCRUnavailable(self.error)
+        return self.engine
+
+    def image(self) -> Extractor:
+        return Extractor(self.profile, lambda data: self.require_engine().extract(data))
+
+
+def _configure(home: Path, root: Path, languages: str) -> OCR:
     if not home.is_absolute() or str(home).startswith(("\\\\", "//")):
         raise OCRUnavailable("CITESTASH_OCR_HOME must be an absolute local directory")
     home = home.resolve()
@@ -168,7 +189,7 @@ def _configure(home: Path, root: Path, languages: str) -> Extractor:
     if not models.keys() <= set(available):
         raise OCRUnavailable("Tesseract cannot locate the requested language data")
     engine = Engine(exe, tessdata, languages)
-    return Extractor(
+    return OCR(
         extraction_fingerprint(
             file_format="image",
             extractor=1,
@@ -190,14 +211,14 @@ def _configure(home: Path, root: Path, languages: str) -> Extractor:
                 "languages": languages.split("+"),
                 "traineddata_sha256": models,
                 "psm": 6,
-                "dpi": 300,
+                "dpi": DPI,
             },
         ),
-        engine.extract,
+        engine,
     )
 
 
-def image_extractors(root: Path, default_home: Path):
+def ocr_resolver(root: Path, default_home: Path):
     @cache
     def resolve():
         try:
@@ -213,10 +234,7 @@ def image_extractors(root: Path, default_home: Path):
                 else "Cannot read local Tesseract installation"
             )
 
-            def unavailable(_data):
-                raise OCRUnavailable(message)
-
-            return Extractor(
+            return OCR(
                 extraction_fingerprint(
                     file_format="image",
                     extractor=1,
@@ -226,7 +244,8 @@ def image_extractors(root: Path, default_home: Path):
                     locator=1,
                     settings={"unavailable": True},
                 ),
-                unavailable,
+                None,
+                message,
             )
 
-    return dict.fromkeys(EXTENSIONS, resolve)
+    return resolve

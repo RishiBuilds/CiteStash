@@ -49,8 +49,11 @@ _SEARCH = f"""
 
 
 def _label(locator: dict) -> str:
-    if locator["type"] == "image":
-        return f"OCR · {locator['width']}×{locator['height']} px · region {locator['region']}"
+    if locator["type"] in ("image", "pdf_ocr"):
+        label = f"OCR · {locator['width']}×{locator['height']} px · region {locator['region']}"
+        if locator["type"] == "pdf_ocr":
+            return f"page {locator['page']} · {label} · {locator['dpi']} DPI"
+        return label
     if locator["type"] == "cells":
         sheet = locator["sheet"].replace("'", "''")
         label = f"'{sheet}'!{locator['range']}"

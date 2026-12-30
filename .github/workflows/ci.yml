@@ -29,7 +29,7 @@ jobs:
       - name: Install Tesseract offline and check version and languages
         run: python tools/ocr/setup_ocr.py install build/ocr-bundle --home "${{ runner.temp }}/citestash-ocr"
       - name: Require CLI and native OCR tests in the checkout
-        run: python -c "from pathlib import Path; Path('tests/test_smoke.py').stat(); Path('tests/test_image_ocr.py').stat()"
+        run: python -c "from pathlib import Path; Path('tests/test_smoke.py').stat(); Path('tests/test_image_ocr.py').stat(); Path('tests/test_pdf.py').stat()"
       - run: python -m unittest discover -s tests -v
         env:
           CITESTASH_OCR_HOME: ${{ runner.temp }}/citestash-ocr

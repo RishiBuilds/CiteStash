@@ -88,12 +88,41 @@ Left and top are inclusive, right and bottom exclusive. X increases to the
 right and Y down. A successful blank image can have zero passages. Missing
 tools or data, invalid images and timeouts fail the file without creating
 a version. Fix the issue and repeat the import. Other files still run.
-PDF handling remains text-only.
+
+## Scanned and mixed PDFs
+
+Install the updated CiteStash package (including pypdfium2 5.16.1) and use
+the same OCR tools and languages as for standalone images. Refresh the wheel
+directory for each platform if upgrading an offline installation. Keep the
+PDFium and dependency notices included with the wheel when redistributing it.
+
+Run the usual import again. The PDF extraction fingerprint changed, so existing
+PDFs are reprocessed on the next import even if the bytes are identical.
+Earlier citations still resolve. Each physical page with non-whitespace
+extractable text keeps its text and page number. A page with even a small text
+layer will not get OCR for embedded images. A text-only PDF can still be
+imported without Tesseract.
+
+Only textless pages are rendered, one at a time, with PDFium at 300 DPI.
+An OCR citation gives the original one-based page number, the full rotated
+render's width and height, the line region in the pixel convention above and
+the DPI. Renders stay in memory. A successful OCR pass that finds no text
+issues a page warning and contributes no passage.
+
+Each PDF can have up to 500 physical pages and 50 pages requiring OCR.
+The render limits are 20 million pixels per page and 250 million per file.
+Rendering and recognition share a 120-second budget per file, with at most
+30 seconds of recognition per page. Native text extraction is outside that
+time budget. A failed page, missing required OCR engine or exceeded limit
+fails the whole revision. No partial text or OCR passages are saved. Prior
+evidence remains available by citation ID. Retry by importing the folder again.
 
 ## Test the local engine
 
 From an editable checkout set `CITESTASH_OCR_HOME` as above and
 `CITESTASH_REQUIRE_OCR=1` in the test environment. Run
 `python -m unittest discover -s tests -p test_image_ocr.py -v`.
-CI requires the native recognition test on both platforms. Without either
-variable, local tests skip only this native OCR integration case.
+For mixed, rotated and scanned PDFs also run
+`python -m unittest discover -s tests -p test_pdf.py -v`.
+CI requires native recognition on both platforms. Without either variable,
+local tests skip the native OCR integration cases.
