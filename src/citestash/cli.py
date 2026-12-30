@@ -9,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
+from .docx_extract import DOCX_EXTRACTORS, DOCXError
 from .json_extract import (
     JSON_EXTRACTORS,
     DuplicateKeyError,
@@ -68,6 +69,7 @@ def _failure_reason(exc: Exception) -> str:
             JSONDepthError,
             NonFiniteNumberError,
             PDFError,
+            DOCXError,
         ),
     ):
         return str(exc)
@@ -98,7 +100,11 @@ def _import(folder: Path, vault: Path) -> int:
             result = scan_root(
                 db,
                 root,
-                TEXT_EXTRACTORS | CSV_EXTRACTORS | JSON_EXTRACTORS | PDF_EXTRACTORS,
+                TEXT_EXTRACTORS
+                | CSV_EXTRACTORS
+                | JSON_EXTRACTORS
+                | PDF_EXTRACTORS
+                | DOCX_EXTRACTORS,
                 max_bytes=MAX_BYTES,
                 report=_report,
                 progress=counts,
@@ -157,8 +163,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command")
     ingest = commands.add_parser(
         "import",
-        help="Import a folder of TXT, Markdown, CSV, JSON and PDF files",
-        description="Recursively import TXT, Markdown, CSV, JSON and PDF files up to 16 MiB each.",
+        help="Import a folder of TXT, Markdown, CSV, JSON, PDF and DOCX files",
+        description="Recursively import TXT, Markdown, CSV, JSON, PDF and DOCX files up to 16 MiB each.",
     )
     ingest.add_argument("folder", type=Path)
     ingest.add_argument(

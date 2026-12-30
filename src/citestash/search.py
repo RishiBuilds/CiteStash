@@ -49,6 +49,8 @@ _SEARCH = f"""
 
 
 def _label(locator: dict) -> str:
+    if locator["type"] == "paragraph":
+        return " · ".join([*locator["headings"], f"paragraph {locator['paragraph']}"])
     if locator["type"] == "page":
         return f"page {locator['page']}"
     if locator["type"] == "jsonpath":
@@ -109,7 +111,6 @@ def search(
 
 
 def fetch_passage(db: sqlite3.Connection, citation_id: str) -> dict | None:
-    """Resolve a version/passage pair without consulting the current file."""
     parts = citation_id.split(":")
     if len(parts) != 4 or parts[:2] != ["citestash", "v1"]:
         raise ValueError("Invalid citation ID")
