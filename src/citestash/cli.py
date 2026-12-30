@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
 from .docx_extract import DOCX_EXTRACTORS, DOCXError
+from .export import export_vault
 from .image_ocr import EXTENSIONS, OCRError, ocr_resolver
 from .json_extract import (
     JSON_EXTRACTORS,
@@ -191,6 +192,26 @@ def _ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    try:
+        vault = _local_directory(args.vault or _default_vault(), existing=False)
+        count = export_vault(
+            vault,
+            args.output,
+            fmt=args.format,
+            history=args.history,
+            overwrite=args.overwrite,
+        )
+    except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+        print(f"Export failed: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Export interrupted", file=sys.stderr)
+        return 130
+    print(f"Exported {count} passages")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="citestash", description="Local evidence vault"
@@ -241,7 +262,35 @@ def main() -> int:
     ask.add_argument(
         "--json", action="store_true", help="Print status and cited passages as JSON"
     )
+    export = commands.add_parser(
+        "export",
+        help="Write cited evidence to a JSON or JSONL file",
+        description="Export current evidence from present files. Output contains plaintext.",
+    )
+    export.add_argument(
+        "output",
+        type=Path,
+        help="Output file outside the vault and all imported folders",
+    )
+    export.add_argument("--vault", type=Path, help="Vault directory")
+    export.add_argument(
+        "--format",
+        choices=("json", "jsonl"),
+        help="Default to JSONL for .jsonl files, JSON otherwise",
+    )
+    export.add_argument(
+        "--history",
+        action="store_true",
+        help="Include old versions and deleted or failed sources",
+    )
+    export.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Atomically replace an existing regular file",
+    )
     args = parser.parse_args()
+    if args.command == "export":
+        return _export(args)
     if args.command == "ask":
         return _ask(args)
     if args.command == "search":
