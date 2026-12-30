@@ -3,7 +3,7 @@ import os
 import sqlite3
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .hashing import ExtractionFingerprint
@@ -16,13 +16,27 @@ class Extractor:
     extract: Callable[[bytes], Iterable[Passage]]
 
 
+@dataclass
+class FileCounts:
+    added: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    skipped: int = 0
+    failed: int = 0
+    deleted: int = 0
+
+
 @dataclass(frozen=True)
 class ScanResult:
     scan_id: int
     complete: bool
     seen: int
-    deleted: int
     errors: int
+    counts: FileCounts
+
+    @property
+    def deleted(self) -> int:
+        return self.counts.deleted
 
 
 def _identity(root: Path) -> tuple[str, str]:
@@ -37,7 +51,7 @@ def _identity(root: Path) -> tuple[str, str]:
     return str(info.st_dev), str(info.st_ino)
 
 
-def _files(root: Path) -> Iterator[Path]:
+def _files(root: Path) -> Iterator[tuple[Path, str | None]]:
     device = root.stat().st_dev
     pending = [root]
     while pending:
@@ -50,16 +64,24 @@ def _files(root: Path) -> Iterator[Path]:
             or directory.resolve(strict=True) != directory
         ):
             raise OSError("Directory changed during scan")
+        if (directory / "vault.sqlite3").exists(follow_symlinks=False):
+            yield directory, "CiteStash vault directory"
+            continue
         with os.scandir(directory) as entries:
             for entry in entries:
                 path = Path(entry.path)
                 mode = path.lstat().st_mode
                 if stat.S_ISLNK(mode) or path.is_junction():
-                    continue
-                if stat.S_ISDIR(mode) and not path.is_mount():
-                    pending.append(path)
+                    yield path, "symbolic link or junction"
+                elif stat.S_ISDIR(mode):
+                    if path.is_mount():
+                        yield path, "nested mount"
+                    else:
+                        pending.append(path)
                 elif stat.S_ISREG(mode):
-                    yield path
+                    yield path, None
+                else:
+                    yield path, "not a regular file"
         after = directory.lstat()
         if (
             not os.path.samestat(before, after)
@@ -199,6 +221,8 @@ def scan_root(
     extractors: Mapping[str, Extractor],
     *,
     max_bytes: int,
+    report: Callable[[str, str, str | Exception], None] | None = None,
+    progress: FileCounts | None = None,
 ) -> ScanResult:
     """Use lowercase suffixes including the dot. Interruptions propagate after cleanup."""
     if db.in_transaction or max_bytes < 0:
@@ -209,7 +233,8 @@ def scan_root(
         raise ValueError("Linked source roots are unsupported")
     root = root.resolve()
     root_id, scan_id, bound = _start(db, root)
-    seen = errors = deleted = 0
+    seen = errors = 0
+    counts = progress if progress is not None else FileCounts()
     complete = False
     try:
         identity = _identity(root)
@@ -221,20 +246,26 @@ def scan_root(
                 _require_running(db, scan_id)
                 if _bind_root(db, root_id, scan_id, identity):
                     bound = identity
-        for path in _files(root):
+        for path, skip_reason in _files(root):
             relative = path.relative_to(root).as_posix()
+            if skip_reason:
+                counts.skipped += 1
+                if report:
+                    report("skipped", relative, skip_reason)
+                continue
             parser = extractors.get(path.suffix.lower())
             source_id = _observe(db, root_id, scan_id, relative, parser is not None)
-            if source_id is None:
+            if parser is None:
+                counts.skipped += 1
+                if report:
+                    report("skipped", relative, "unsupported extension")
                 continue
             seen += 1
-            if parser is None:
-                continue
             try:
                 if path.resolve(strict=True) != path:
                     raise OSError("File changed before open")
                 with path.open("rb") as source:
-                    record_revision(
+                    revision = record_revision(
                         db,
                         source_id,
                         source,
@@ -247,7 +278,17 @@ def scan_root(
                 raise
             except Exception as exc:  # noqa: BLE001 - isolate parser failures without logging contents
                 errors += 1
+                counts.failed += 1
                 _error(db, scan_id, relative, "read-or-extract", exc)
+                if report:
+                    report("failed", relative, exc)
+            else:
+                if revision.outcome == "initial":
+                    counts.added += 1
+                elif revision.outcome == "skipped":
+                    counts.unchanged += 1
+                else:
+                    counts.updated += 1
 
         if not errors:
             _confirm_missing(db, root, root_id, scan_id)
@@ -256,7 +297,7 @@ def scan_root(
                 _require_running(db, scan_id)
                 if bound is None and not _bind_root(db, root_id, scan_id, identity):
                     raise OSError("Cannot establish baseline with missing sources")
-                deleted = db.execute(
+                counts.deleted = db.execute(
                     """UPDATE sources SET state='deleted', deleted_at=CURRENT_TIMESTAMP
                        WHERE root_id=? AND state<>'deleted' AND last_seen_scan_id IS NOT ?""",
                     (root_id, scan_id),
@@ -269,7 +310,7 @@ def scan_root(
                     """UPDATE scans SET status='complete', ended_at=CURRENT_TIMESTAMP,
                        counters=? WHERE id=?""",
                     (
-                        json.dumps({"seen": seen, "deleted": deleted, "errors": 0}),
+                        json.dumps({"seen": seen, **asdict(counts), "errors": 0}),
                         scan_id,
                     ),
                 )
@@ -279,16 +320,21 @@ def scan_root(
     except OSError as exc:
         errors += 1
         _error(db, scan_id, "", "enumeration", exc)
+        if report:
+            location = "."
+            if exc.filename and Path(exc.filename).is_relative_to(root):
+                location = Path(exc.filename).relative_to(root).as_posix()
+            report("incomplete", location, exc)
     finally:
         if not complete:
-            deleted = 0
+            counts.deleted = 0
             with db:
                 db.execute(
                     """UPDATE scans SET status='incomplete', ended_at=CURRENT_TIMESTAMP,
                        counters=? WHERE id=? AND status='running'""",
                     (
-                        json.dumps({"seen": seen, "deleted": 0, "errors": errors}),
+                        json.dumps({"seen": seen, **asdict(counts), "errors": errors}),
                         scan_id,
                     ),
                 )
-    return ScanResult(scan_id, complete, seen, deleted, errors)
+    return ScanResult(scan_id, complete, seen, errors, counts)

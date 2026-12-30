@@ -1,11 +1,134 @@
 import argparse
+import json
+import logging
+import os
+import sqlite3
+import sys
+from dataclasses import asdict
 from importlib.metadata import version
+from pathlib import Path
+
+from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
+from .json_extract import (
+    JSON_EXTRACTORS,
+    DuplicateKeyError,
+    JSONDepthError,
+    NonFiniteNumberError,
+)
+from .scans import FileCounts, scan_root
+from .text import TEXT_EXTRACTORS
+from .vault import VaultError, open_vault
+
+MAX_BYTES = 16 * 1024 * 1024
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="citestash", description=__doc__)
+def _default_vault() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(base) / "CiteStash" / "vault"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "CiteStash" / "vault"
+    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(base) / "citestash" / "vault"
+
+
+def _local_directory(path: Path, *, existing: bool) -> Path:
+    path = path.expanduser().absolute()
+    if (
+        ".." in path.parts
+        or path.drive.startswith("\\")
+        or (
+            os.name == "nt" and any(os.path.isreserved(part) for part in path.parts[1:])
+        )
+    ):
+        raise ValueError("Expected a local directory without traversal")
+    for part in reversed((path, *path.parents)):
+        if part.is_symlink() or part.is_junction():
+            raise ValueError("Linked directories are not allowed")
+    resolved = path.resolve(strict=existing)
+    if existing and not resolved.is_dir():
+        raise ValueError("Import source must be a directory")
+    return resolved
+
+
+def _failure_reason(exc: Exception) -> str:
+    if isinstance(exc, UnicodeDecodeError):
+        return "invalid UTF-8"
+    if isinstance(exc, UnicodeEncodeError):
+        return "invalid Unicode character"
+    if isinstance(exc, json.JSONDecodeError):
+        return f"invalid JSON at line {exc.lineno}, column {exc.colno}"
+    if isinstance(
+        exc,
+        (MalformedCSVError, DuplicateKeyError, JSONDepthError, NonFiniteNumberError),
+    ):
+        return str(exc)
+    if isinstance(exc, OSError):
+        return exc.strerror or str(exc)
+    if type(exc) is ValueError and str(exc) == "Source exceeds size limit":
+        return "file exceeds 16 MiB limit"
+    return type(exc).__name__
+
+
+def _report(status: str, relative: str, reason: str | Exception) -> None:
+    if isinstance(reason, Exception):
+        reason = _failure_reason(reason)
+    print(f"{status} {relative!a}: {reason}", file=sys.stderr)
+
+
+def _import(folder: Path, vault: Path) -> int:
+    counts = FileCounts()
+    complete = False
+    try:
+        root = _local_directory(folder, existing=True)
+        directory = _local_directory(vault, existing=False)
+        if root.is_relative_to(directory) or directory.is_relative_to(root):
+            raise ValueError("Source and vault directories must not overlap")
+        if (root / "vault.sqlite3").exists(follow_symlinks=False):
+            raise ValueError("Cannot import a vault directory")
+        with open_vault(directory) as db:
+            result = scan_root(
+                db,
+                root,
+                TEXT_EXTRACTORS | CSV_EXTRACTORS | JSON_EXTRACTORS,
+                max_bytes=MAX_BYTES,
+                report=_report,
+                progress=counts,
+            )
+            complete = result.complete
+    except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+        _report("incomplete", str(folder), str(exc))
+    except KeyboardInterrupt:
+        _report("incomplete", str(folder), "interrupted")
+        return 130
+    finally:
+        status = "complete" if complete else "incomplete"
+        print(status, *(f"{key}={value}" for key, value in asdict(counts).items()))
+    return 0 if complete and not counts.failed else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="citestash", description="Local evidence vault"
+    )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('citestash')}"
     )
-    parser.parse_args()
+    commands = parser.add_subparsers(dest="command")
+    ingest = commands.add_parser(
+        "import",
+        help="Import a folder of TXT, Markdown, CSV and JSON files",
+        description="Recursively import TXT, Markdown, CSV and JSON files up to 16 MiB each.",
+    )
+    ingest.add_argument("folder", type=Path)
+    ingest.add_argument(
+        "--vault",
+        type=Path,
+        help="Vault directory (default: per-user application data)",
+    )
+    args = parser.parse_args()
+    if args.command == "import":
+        logging.getLogger("citestash.revisions").addHandler(logging.NullHandler())
+        return _import(args.folder, args.vault or _default_vault())
     parser.print_help()
+    return 0
