@@ -65,6 +65,22 @@ class RevisionTests(unittest.TestCase):
             "SELECT current_version_id, state FROM sources"
         ).fetchone()
 
+    @unittest.skipUnless(os.name == "nt", "Windows short paths")
+    def test_windows_short_root_alias(self):
+        import ctypes
+
+        root = self.path.parent
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(
+            str(root), buffer, len(buffer)
+        )
+        self.assertTrue(0 < length < len(buffer))
+        alias = Path(buffer.value)
+        if alias == root.resolve(strict=True):
+            self.skipTest("No short path alias available on this volume")
+        self.path = alias / self.path.name
+        self.assertEqual(self.record().outcome, "initial")
+
     def test_unchanged_skips_parser(self):
         first = self.record()
         parser = Mock(side_effect=AssertionError("unexpected extraction"))

@@ -85,12 +85,20 @@ def record_revision(
         raise ValueError("Unknown source")
     root, relative, previous, sequence, old_hash, old_profile = current
     path = Path(source.name)
+    registered_root = Path(root)
+
     if (
         not path.is_absolute()
+        or not registered_root.is_absolute()
         or Path(relative).anchor
         or ".." in path.parts
-        or path != Path(root) / relative
-        or path.resolve(strict=True) != path
+        or ".." in registered_root.parts
+        or ".." in Path(relative).parts
+        or any(
+            p.is_symlink() or p.is_junction()
+            for p in {path, *path.parents, registered_root, *registered_root.parents}
+        )
+        or path.resolve(strict=True) != registered_root.resolve(strict=True) / relative
     ):
         raise ValueError("File does not match the registered source")
 
