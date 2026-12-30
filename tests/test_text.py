@@ -77,6 +77,19 @@ class TextTests(unittest.TestCase):
                     self.assert_citations(path, original), [(1, 6), (7, 7), (8, 8)]
                 )
 
+    def test_form_feed_and_unicode_line_separator_are_content(self):
+        first = "before\fmiddle\u2028after".ljust(TARGET_CHARS - 2) + "\r\n"
+        original = (first + "second\nthird").encode()
+        paths = [self.root / f"note{suffix}" for suffix in (".txt", ".md", ".markdown")]
+        for path in paths:
+            path.write_bytes(original)
+        self.assertTrue(self.scan().complete)
+        for path in paths:
+            with self.subTest(path=path.name):
+                self.assertEqual(
+                    self.assert_citations(path, original), [(1, 1), (2, 3)]
+                )
+
     def test_empty_and_bom_only_have_versions_without_passages(self):
         (self.root / "empty.txt").write_bytes(b"")
         (self.root / "empty.md").write_bytes(BOM_UTF8)
