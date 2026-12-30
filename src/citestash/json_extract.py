@@ -93,7 +93,7 @@ JSON_EXTRACTORS = {
     ".json": Extractor(
         extraction_fingerprint(
             file_format="json",
-            extractor=1,
+            extractor=2,
             parsers={"citestash.json_extract": "1"},
             normalization=1,
             chunking=1,

@@ -272,7 +272,7 @@ class ScanTests(unittest.TestCase):
             db.execute("""INSERT INTO sources(root_id,relative_path,path_key)
                           VALUES (1,'missing.txt','missing.txt')""")
         with open_vault(directory) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
             self.assertFalse(
                 scan_root(db, self.root, self.parsers, max_bytes=1024).complete
             )

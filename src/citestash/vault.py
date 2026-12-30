@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 APPLICATION_ID = 0x43535453
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class VaultError(Exception):
@@ -26,10 +26,36 @@ def _connect(path: Path) -> sqlite3.Connection:
     return db
 
 
-def _upgrade_v1(db: sqlite3.Connection) -> None:
+def _index_json_paths(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE VIEW passage_index_content AS
+        SELECT row_id, body,
+               CASE WHEN method = 'json' AND json_extract(locator, '$.type') = 'jsonpath'
+                    THEN json_extract(locator, '$.path') ELSE '' END AS key_path
+        FROM passages
+    """)
+    db.execute("DROP TRIGGER index_passage")
+    db.execute("DROP TABLE passage_fts")
+    db.execute("""
+        CREATE VIRTUAL TABLE passage_fts USING fts5(
+            body, key_path, content='passage_index_content', content_rowid='row_id'
+        )
+    """)
+    db.execute("""
+        CREATE TRIGGER index_passage AFTER INSERT ON passages BEGIN
+            INSERT INTO passage_fts(rowid, body, key_path)
+            SELECT row_id, body, key_path FROM passage_index_content
+            WHERE row_id = new.row_id;
+        END
+    """)
+    db.execute("INSERT INTO passage_fts(passage_fts) VALUES ('rebuild')")
+
+
+def _upgrade(db: sqlite3.Connection) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 1:
             db.execute("""
                 CREATE TABLE root_identities (
                     root_id INTEGER PRIMARY KEY REFERENCES roots(id),
@@ -37,7 +63,10 @@ def _upgrade_v1(db: sqlite3.Connection) -> None:
                     inode TEXT NOT NULL
                 ) STRICT
             """)
-            db.execute("PRAGMA user_version = 2")
+            version = 2
+        if version == 2:
+            _index_json_paths(db)
+            db.execute("PRAGMA user_version = 3")
 
 
 def _initialize(path: Path) -> None:
@@ -48,7 +77,7 @@ def _initialize(path: Path) -> None:
             db.executescript(
                 files("citestash").joinpath("schema.sql").read_text("utf-8")
             )
-            _upgrade_v1(db)
+            _upgrade(db)
         try:
             if os.name == "nt":
                 staged.rename(path)
@@ -82,8 +111,8 @@ def open_vault(directory: Path) -> Iterator[sqlite3.Connection]:
         if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise VaultError("Unrecognized vault file")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 1:
-            _upgrade_v1(db)
+        if version in (1, 2):
+            _upgrade(db)
             version = db.execute("PRAGMA user_version").fetchone()[0]
         if version != SCHEMA_VERSION:
             raise VaultError(f"Unsupported vault schema version {version}")
