@@ -89,7 +89,7 @@ def _start(db: sqlite3.Connection, root: Path) -> tuple[int, int, tuple | None]:
         bound = db.execute(
             "SELECT device, inode FROM root_identities WHERE root_id=?", (root_id,)
         ).fetchone()
-        
+
         db.execute(
             """UPDATE scans SET status='incomplete', ended_at=CURRENT_TIMESTAMP
                WHERE root_id=? AND status='running'""",
@@ -104,7 +104,7 @@ def _start(db: sqlite3.Connection, root: Path) -> tuple[int, int, tuple | None]:
 def _bind_root(
     db: sqlite3.Connection, root_id: int, scan_id: int, identity: tuple[str, str]
 ) -> bool:
-    
+
     if db.execute(
         """SELECT 1 FROM sources WHERE root_id=? AND state<>'deleted'
            AND last_seen_scan_id IS NOT ? LIMIT 1""",
@@ -171,7 +171,7 @@ def _error(
 
 
 def _confirm_missing(db: sqlite3.Connection, root: Path, root_id: int, scan_id: int):
-   
+
     for (relative,) in db.execute(
         """SELECT relative_path FROM sources WHERE root_id=? AND state<>'deleted'
            AND last_seen_scan_id IS NOT ?""",
