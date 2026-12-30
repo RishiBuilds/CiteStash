@@ -172,7 +172,7 @@ class DOCXTests(unittest.TestCase):
         (self.root / "encrypted.docx").write_bytes(
             bytes.fromhex("d0cf11e0a1b11ae1") + bytes(504)
         )
-        
+
         flagged = bytearray(docx(p("secret")))
         flagged[6] |= 1
         flagged[flagged.index(b"PK\x01\x02") + 8] |= 1
