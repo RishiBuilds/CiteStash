@@ -22,6 +22,7 @@ from .scans import FileCounts, scan_root
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
 from .text import TEXT_EXTRACTORS
 from .vault import VaultError, open_vault
+from .xlsx_extract import XLSX_EXTRACTORS, XLSXError
 
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -72,6 +73,7 @@ def _failure_reason(exc: Exception) -> str:
             PDFError,
             DOCXError,
             PPTXError,
+            XLSXError,
         ),
     ):
         return str(exc)
@@ -107,7 +109,8 @@ def _import(folder: Path, vault: Path) -> int:
                 | JSON_EXTRACTORS
                 | PDF_EXTRACTORS
                 | DOCX_EXTRACTORS
-                | PPTX_EXTRACTORS,
+                | PPTX_EXTRACTORS
+                | XLSX_EXTRACTORS,
                 max_bytes=MAX_BYTES,
                 report=_report,
                 progress=counts,
@@ -166,8 +169,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command")
     ingest = commands.add_parser(
         "import",
-        help="Import a folder of TXT, Markdown, CSV, JSON, PDF, DOCX and PPTX files",
-        description="Recursively import TXT, Markdown, CSV, JSON, PDF, DOCX and PPTX files up to 16 MiB each.",
+        help="Import a folder of TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX and XLSX files",
+        description="Recursively import TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX and XLSX files up to 16 MiB each.",
     )
     ingest.add_argument("folder", type=Path)
     ingest.add_argument(

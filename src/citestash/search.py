@@ -49,6 +49,15 @@ _SEARCH = f"""
 
 
 def _label(locator: dict) -> str:
+    if locator["type"] == "cells":
+        sheet = locator["sheet"].replace("'", "''")
+        label = f"'{sheet}'!{locator['range']}"
+        if locator["headers"]:
+            prefix = "inferred headers" if locator["inferred_headers"] else "headers"
+            label += f" · {prefix} " + ", ".join(locator["headers"])
+        if locator["hidden"]:
+            label += " [" + ", ".join(locator["hidden"]) + "]"
+        return label
     if locator["type"] == "slide":
         return f"slide {locator['slide']}" + (" [hidden]" if locator["hidden"] else "")
     if locator["type"] == "paragraph":
