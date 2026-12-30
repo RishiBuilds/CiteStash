@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 APPLICATION_ID = 0x43535453
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class VaultError(Exception):
@@ -26,6 +26,20 @@ def _connect(path: Path) -> sqlite3.Connection:
     return db
 
 
+def _upgrade_v1(db: sqlite3.Connection) -> None:
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+            db.execute("""
+                CREATE TABLE root_identities (
+                    root_id INTEGER PRIMARY KEY REFERENCES roots(id),
+                    device TEXT NOT NULL,
+                    inode TEXT NOT NULL
+                ) STRICT
+            """)
+            db.execute("PRAGMA user_version = 2")
+
+
 def _initialize(path: Path) -> None:
     with TemporaryDirectory(dir=path.parent) as temporary:
         staged = Path(temporary) / path.name
@@ -34,6 +48,7 @@ def _initialize(path: Path) -> None:
             db.executescript(
                 files("citestash").joinpath("schema.sql").read_text("utf-8")
             )
+            _upgrade_v1(db)
         try:
             if os.name == "nt":
                 staged.rename(path)
@@ -67,6 +82,9 @@ def open_vault(directory: Path) -> Iterator[sqlite3.Connection]:
         if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise VaultError("Unrecognized vault file")
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 1:
+            _upgrade_v1(db)
+            version = db.execute("PRAGMA user_version").fetchone()[0]
         if version != SCHEMA_VERSION:
             raise VaultError(f"Unsupported vault schema version {version}")
         yield db

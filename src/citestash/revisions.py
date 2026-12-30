@@ -66,6 +66,7 @@ def record_revision(
     extract: Callable[[bytes], Iterable[Passage]],
     *,
     max_bytes: int,
+    scan_id: int | None = None,
 ) -> Revision:
     if db.in_transaction:
         raise ValueError("Revision writes require an idle connection")
@@ -133,8 +134,10 @@ def record_revision(
         with db:
             db.execute(
                 """UPDATE sources SET state = 'failed', deleted_at = NULL
-                   WHERE id = ? AND current_version_id IS ? AND state <> 'deleted'""",
-                (source_id, previous),
+                   WHERE id = ? AND current_version_id IS ? AND state <> 'deleted'
+                   AND (? IS NULL OR last_seen_scan_id IN
+                       (SELECT id FROM scans WHERE id=? AND status='running'))""",
+                (source_id, previous, scan_id, scan_id),
             )
         logger.warning("Revision preparation failed for source %d", source_id)
         raise
@@ -142,6 +145,15 @@ def record_revision(
     with db:
         db.execute("BEGIN IMMEDIATE")
         _check_file(source, before)
+        if (
+            scan_id is not None
+            and not db.execute(
+                """SELECT 1 FROM sources s JOIN scans c ON s.last_seen_scan_id=c.id
+               WHERE s.id=? AND c.id=? AND c.status='running'""",
+                (source_id, scan_id),
+            ).fetchone()
+        ):
+            raise RevisionConflict("Scan superseded")
         if db.execute(
             "SELECT current_version_id FROM sources WHERE id = ?", (source_id,)
         ).fetchone() != (previous,):

@@ -30,7 +30,7 @@ class VaultTests(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             db.execute("SELECT 1")
         with open_vault(self.directory) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone(), (1,))
             self.assertEqual(db.execute("PRAGMA trusted_schema").fetchone(), (0,))
             self.assertEqual(
