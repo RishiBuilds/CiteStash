@@ -4,6 +4,7 @@ import sqlite3
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 
 from .hashing import ExtractionFingerprint
@@ -11,9 +12,21 @@ from .revisions import Passage, record_revision
 
 
 @dataclass(frozen=True)
+class ExtractionNotice:
+    message: str
+
+
+@dataclass(frozen=True)
 class Extractor:
     profile: ExtractionFingerprint
-    extract: Callable[[bytes], Iterable[Passage]]
+    extract: Callable[[bytes], Iterable[Passage | ExtractionNotice]]
+
+    def passages(self, data: bytes, *, notices: list[str]) -> Iterator[Passage]:
+        for item in self.extract(data):
+            if isinstance(item, ExtractionNotice):
+                notices.append(item.message)
+            else:
+                yield item
 
 
 @dataclass
@@ -261,6 +274,7 @@ def scan_root(
                     report("skipped", relative, "unsupported extension")
                 continue
             seen += 1
+            notices = []
             try:
                 if path.resolve(strict=True) != path:
                     raise OSError("File changed before open")
@@ -270,7 +284,7 @@ def scan_root(
                         source_id,
                         source,
                         parser.profile,
-                        parser.extract,
+                        partial(parser.passages, notices=notices),
                         max_bytes=max_bytes,
                         scan_id=scan_id,
                     )
@@ -283,6 +297,9 @@ def scan_root(
                 if report:
                     report("failed", relative, exc)
             else:
+                if report:
+                    for message in notices:
+                        report("warning", relative, message)
                 if revision.outcome == "initial":
                     counts.added += 1
                 elif revision.outcome == "skipped":

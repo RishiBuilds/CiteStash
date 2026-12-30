@@ -49,6 +49,8 @@ _SEARCH = f"""
 
 
 def _label(locator: dict) -> str:
+    if locator["type"] == "page":
+        return f"page {locator['page']}"
     if locator["type"] == "jsonpath":
         return locator["path"]
     unit = {"lines": "line", "rows": "row"}[locator["type"]]
