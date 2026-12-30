@@ -43,7 +43,7 @@ class RetrievalTests(unittest.TestCase):
         self.root = base / "input"
         self.root.mkdir()
         self.vault = base / "vault"
-    
+
         lines = [
             "Orion launch date is 12 April.",
             "Site is Dock Seven.",

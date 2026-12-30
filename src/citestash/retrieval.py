@@ -28,6 +28,7 @@ def _terms(question: str) -> list[str]:
         raise ValueError(f"Use at most {_MAX_TERMS} distinct content words")
     return terms
 
+
 _SEEDS = """
     WITH seeds AS MATERIALIZED (
         SELECT p.version_id,p.ordinal
