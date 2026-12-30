@@ -16,6 +16,7 @@ from .json_extract import (
     NonFiniteNumberError,
 )
 from .scans import FileCounts, scan_root
+from .search import DEFAULT_LIMIT, MAX_LIMIT, search
 from .text import TEXT_EXTRACTORS
 from .vault import VaultError, open_vault
 
@@ -107,6 +108,38 @@ def _import(folder: Path, vault: Path) -> int:
     return 0 if complete and not counts.failed else 1
 
 
+def _display(text: str) -> str:
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
+def _search(args: argparse.Namespace) -> int:
+    try:
+        directory = _local_directory(args.vault or _default_vault(), existing=False)
+        with open_vault(directory, read_only=True) as db:
+            results = search(db, args.query, limit=args.limit, history=args.history)
+    except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+        print(f"Search failed: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(results, allow_nan=False))
+    elif not results:
+        print("No matches.")
+    else:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        for hit in results:
+            label = _display(hit["citation"])
+            if not hit["is_current"]:
+                label += " [historical]"
+            if hit["state"] != "present":
+                label += f" [{hit['state']}]"
+            print(label)
+            print(hit["citation_id"])
+            print(_display(hit["excerpt"]))
+            print()
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="citestash", description="Local evidence vault"
@@ -126,7 +159,30 @@ def main() -> int:
         type=Path,
         help="Vault directory (default: per-user application data)",
     )
+    find = commands.add_parser(
+        "search",
+        help="Find cited passages in the vault",
+        description="Match all terms literally. Show each file's best hit before repeats, with up to three per JSON file.",
+    )
+    find.add_argument(
+        "query", help="Search text (quote multiword queries in your shell)"
+    )
+    find.add_argument("--vault", type=Path, help="Vault directory")
+    find.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_LIMIT,
+        help=f"Maximum results, 1 to {MAX_LIMIT} (default: {DEFAULT_LIMIT})",
+    )
+    find.add_argument("--json", action="store_true", help="Print a JSON array")
+    find.add_argument(
+        "--history",
+        action="store_true",
+        help="Include older versions and evidence from deleted or failed sources",
+    )
     args = parser.parse_args()
+    if args.command == "search":
+        return _search(args)
     if args.command == "import":
         logging.getLogger("citestash.revisions").addHandler(logging.NullHandler())
         return _import(args.folder, args.vault or _default_vault())

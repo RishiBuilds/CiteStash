@@ -14,9 +14,12 @@ class VaultError(Exception):
     pass
 
 
-def _connect(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=5)
+def _connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    mode = "ro" if read_only else "rw"
+    db = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, timeout=5)
     try:
+        if read_only:
+            db.execute("PRAGMA query_only = ON")
         db.execute("PRAGMA trusted_schema = OFF")
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA recursive_triggers = ON")
@@ -88,7 +91,9 @@ def _initialize(path: Path) -> None:
 
 
 @contextmanager
-def open_vault(directory: Path) -> Iterator[sqlite3.Connection]:
+def open_vault(
+    directory: Path, *, read_only: bool = False
+) -> Iterator[sqlite3.Connection]:
     if not directory.is_absolute() or ".." in directory.parts:
         raise VaultError("Expected an absolute vault directory without traversal")
     if os.name == "nt" and (
@@ -101,17 +106,21 @@ def open_vault(directory: Path) -> Iterator[sqlite3.Connection]:
     for part in (directory, *directory.parents):
         if part.is_symlink() or part.is_junction():
             raise VaultError("Linked vault directories are unsupported")
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / "vault.sqlite3"
-    if not path.exists():
-        _initialize(path)
+    if read_only:
+        if not path.is_file():
+            raise VaultError("Vault not found. Import a folder first.")
+    else:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not path.exists():
+            _initialize(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
         raise VaultError("Expected a regular, unlinked vault file")
-    with closing(_connect(path)) as db:
+    with closing(_connect(path, read_only=read_only)) as db:
         if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise VaultError("Unrecognized vault file")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version in (1, 2):
+        if version in (1, 2) and not read_only:
             _upgrade(db)
             version = db.execute("PRAGMA user_version").fetchone()[0]
         if version != SCHEMA_VERSION:
