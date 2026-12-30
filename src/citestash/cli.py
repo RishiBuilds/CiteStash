@@ -19,6 +19,7 @@ from .json_extract import (
 )
 from .pdf_extract import PDFError, pdf_extractor
 from .pptx_extract import PPTX_EXTRACTORS, PPTXError
+from .retrieval import retrieve
 from .scans import FileCounts, scan_root
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
 from .text import TEXT_EXTRACTORS
@@ -163,6 +164,33 @@ def _search(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ask(args: argparse.Namespace) -> int:
+    try:
+        directory = _local_directory(args.vault or _default_vault(), existing=False)
+        with open_vault(directory, read_only=True) as db:
+            db.execute("BEGIN")
+            result = retrieve(db, args.question)
+    except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+        print(f"Ask failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, allow_nan=False))
+    elif not result["passages"]:
+        print(result["status"])
+    else:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        print("Evidence")
+        for number, passage in enumerate(result["passages"], 1):
+            print()
+            print(f"[{number}] {_display(passage['citation'])}")
+            print(passage["citation_id"])
+            for line in passage["body"].splitlines():
+                print(f"> {_display(line)}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="citestash", description="Local evidence vault"
@@ -203,7 +231,19 @@ def main() -> int:
         action="store_true",
         help="Include older versions and evidence from deleted or failed sources",
     )
+    ask = commands.add_parser(
+        "ask",
+        help="Retrieve cited evidence for a question",
+        description="Show cited passages or 'insufficient evidence'. No answer is generated.",
+    )
+    ask.add_argument("question", help="Question to look up in the vault")
+    ask.add_argument("--vault", type=Path, help="Vault directory")
+    ask.add_argument(
+        "--json", action="store_true", help="Print status and cited passages as JSON"
+    )
     args = parser.parse_args()
+    if args.command == "ask":
+        return _ask(args)
     if args.command == "search":
         return _search(args)
     if args.command == "import":
