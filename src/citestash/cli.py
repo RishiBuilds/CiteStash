@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
 from .docx_extract import DOCX_EXTRACTORS, DOCXError
+from .image_ocr import OCRError, image_extractors
 from .json_extract import (
     JSON_EXTRACTORS,
     DuplicateKeyError,
@@ -74,6 +75,7 @@ def _failure_reason(exc: Exception) -> str:
             DOCXError,
             PPTXError,
             XLSXError,
+            OCRError,
         ),
     ):
         return str(exc)
@@ -110,7 +112,8 @@ def _import(folder: Path, vault: Path) -> int:
                 | PDF_EXTRACTORS
                 | DOCX_EXTRACTORS
                 | PPTX_EXTRACTORS
-                | XLSX_EXTRACTORS,
+                | XLSX_EXTRACTORS
+                | image_extractors(root, _default_vault().parent / "tools" / "ocr"),
                 max_bytes=MAX_BYTES,
                 report=_report,
                 progress=counts,
@@ -169,8 +172,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command")
     ingest = commands.add_parser(
         "import",
-        help="Import a folder of TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX and XLSX files",
-        description="Recursively import TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX and XLSX files up to 16 MiB each.",
+        help="Import documents, spreadsheets and standalone images",
+        description="Import TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX, XLSX and images up to 16 MiB each. Image OCR needs local Tesseract.",
     )
     ingest.add_argument("folder", type=Path)
     ingest.add_argument(

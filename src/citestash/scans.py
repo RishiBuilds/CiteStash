@@ -231,7 +231,7 @@ def _confirm_missing(db: sqlite3.Connection, root: Path, root_id: int, scan_id: 
 def scan_root(
     db: sqlite3.Connection,
     root: Path,
-    extractors: Mapping[str, Extractor],
+    extractors: Mapping[str, Extractor | Callable[[], Extractor]],
     *,
     max_bytes: int,
     report: Callable[[str, str, str | Exception], None] | None = None,
@@ -276,6 +276,8 @@ def scan_root(
             seen += 1
             notices = []
             try:
+                if callable(parser):
+                    parser = parser()
                 if path.resolve(strict=True) != path:
                     raise OSError("File changed before open")
                 with path.open("rb") as source:

@@ -22,8 +22,15 @@ jobs:
           python-version: "3.13.7"
       - run: python -m pip install -e ".[dev]"
       - run: python -m pip check
-      - run: python -m ruff check src tests
-      - run: python -m ruff format --check src tests
-      - name: Require the CLI smoke test in the checkout
-        run: python -c "from pathlib import Path; Path('tests/test_smoke.py').stat()"
+      - run: python -m ruff check src tests tools/ocr
+      - run: python -m ruff format --check src tests tools/ocr
+      - name: Prepare pinned Tesseract and English model
+        run: python tools/ocr/setup_ocr.py prepare build/ocr-bundle
+      - name: Install Tesseract offline and check version and languages
+        run: python tools/ocr/setup_ocr.py install build/ocr-bundle --home "${{ runner.temp }}/citestash-ocr"
+      - name: Require CLI and native OCR tests in the checkout
+        run: python -c "from pathlib import Path; Path('tests/test_smoke.py').stat(); Path('tests/test_image_ocr.py').stat()"
       - run: python -m unittest discover -s tests -v
+        env:
+          CITESTASH_OCR_HOME: ${{ runner.temp }}/citestash-ocr
+          CITESTASH_REQUIRE_OCR: "1"

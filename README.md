@@ -2,6 +2,8 @@
 
 **A local-first knowledge vault that gives AI agents cited evidence from your files.**
 
+For standalone images, follow the [offline Tesseract setup](tools/ocr/README.md).
+
 ## Why CiteStash?
 
 AI agents often re-read the same files for every task, and their answers can be hard to verify.
