@@ -2,7 +2,7 @@
 
 **A local-first knowledge vault that gives AI agents cited evidence from your files.**
 
-For standalone images, follow the [offline Tesseract setup](tools/ocr/README.md).
+For standalone images and scanned PDF pages, follow the [offline Tesseract setup](tools/ocr/README.md).
 
 ## Why CiteStash?
 
