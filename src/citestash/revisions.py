@@ -33,6 +33,7 @@ class Revision:
 class RevisionConflict(Exception):
     pass
 
+
 def _check_file(source: BinaryIO, before: os.stat_result) -> None:
     after = os.fstat(source.fileno())
     if (
