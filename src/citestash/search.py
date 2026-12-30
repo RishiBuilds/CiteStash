@@ -49,6 +49,8 @@ _SEARCH = f"""
 
 
 def _label(locator: dict) -> str:
+    if locator["type"] == "slide":
+        return f"slide {locator['slide']}" + (" [hidden]" if locator["hidden"] else "")
     if locator["type"] == "paragraph":
         return " · ".join([*locator["headings"], f"paragraph {locator['paragraph']}"])
     if locator["type"] == "page":

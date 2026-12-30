@@ -7,7 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from citestash.docx_extract import MAX_XML, UnsafeDOCXError, extract_docx
+from citestash.docx_extract import UnsafeDOCXError, extract_docx
+from citestash.office import MAX_XML
 from citestash.search import fetch_passage
 from citestash.vault import open_vault
 
@@ -131,6 +132,24 @@ class DOCXTests(unittest.TestCase):
                 self.assertEqual(saved["locator"], expected)
         self.assertEqual(self.file.read_bytes(), original)
         self.assertIn("unchanged=1", self.cli("import", str(self.root)).stdout)
+
+    def test_block_and_inline_content_controls_preserve_line_breaks(self):
+        body = (
+            p("Scope", "Heading1")
+            + """
+        <w:sdt><w:sdtPr><w:alias w:val="ignored"/></w:sdtPr><w:sdtContent>
+        <w:p><w:r><w:t>Alpha</w:t><w:br/></w:r>
+        <w:sdt><w:sdtContent><w:r><w:t>Beta</w:t><w:cr/><w:t>Gamma</w:t></w:r>
+        </w:sdtContent></w:sdt></w:p></w:sdtContent></w:sdt>"""
+            + p("After")
+        )
+        _, controlled, after = extract_docx(docx(body))
+        self.assertEqual(controlled.body, "Alpha\nBeta\nGamma")
+        self.assertEqual(
+            controlled.locator,
+            {"type": "paragraph", "paragraph": 2, "headings": ["Scope"]},
+        )
+        self.assertEqual(after.locator["paragraph"], 3)
 
     def test_main_story_and_changes(self):
         sidecars = {

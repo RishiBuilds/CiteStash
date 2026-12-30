@@ -17,6 +17,7 @@ from .json_extract import (
     NonFiniteNumberError,
 )
 from .pdf_extract import PDF_EXTRACTORS, PDFError
+from .pptx_extract import PPTX_EXTRACTORS, PPTXError
 from .scans import FileCounts, scan_root
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
 from .text import TEXT_EXTRACTORS
@@ -70,6 +71,7 @@ def _failure_reason(exc: Exception) -> str:
             NonFiniteNumberError,
             PDFError,
             DOCXError,
+            PPTXError,
         ),
     ):
         return str(exc)
@@ -104,7 +106,8 @@ def _import(folder: Path, vault: Path) -> int:
                 | CSV_EXTRACTORS
                 | JSON_EXTRACTORS
                 | PDF_EXTRACTORS
-                | DOCX_EXTRACTORS,
+                | DOCX_EXTRACTORS
+                | PPTX_EXTRACTORS,
                 max_bytes=MAX_BYTES,
                 report=_report,
                 progress=counts,
@@ -163,8 +166,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command")
     ingest = commands.add_parser(
         "import",
-        help="Import a folder of TXT, Markdown, CSV, JSON, PDF and DOCX files",
-        description="Recursively import TXT, Markdown, CSV, JSON, PDF and DOCX files up to 16 MiB each.",
+        help="Import a folder of TXT, Markdown, CSV, JSON, PDF, DOCX and PPTX files",
+        description="Recursively import TXT, Markdown, CSV, JSON, PDF, DOCX and PPTX files up to 16 MiB each.",
     )
     ingest.add_argument("folder", type=Path)
     ingest.add_argument(

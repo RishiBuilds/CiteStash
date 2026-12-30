@@ -1,23 +1,13 @@
 import re
 from collections.abc import Iterator
 from importlib.metadata import version
-from io import BytesIO
-from xml.etree.ElementTree import Element, ParseError
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
-from zlib import error as ZlibError
-
-from defusedxml import ElementTree
-from defusedxml.common import DefusedXmlException
+from xml.etree.ElementTree import Element
 
 from .hashing import extraction_fingerprint
+from .office import LIMITS, MAX_BYTES, Package, read_parts
 from .revisions import Passage
 from .scans import Extractor
 
-MAX_BYTES = 32 * 1024 * 1024
-MAX_XML = 8 * 1024 * 1024
-MAX_ENTRIES = 2048
-MAX_DEPTH = 96
-MAX_ELEMENTS = 250_000
 MAIN = "word/document.xml"
 STYLES = "word/styles.xml"
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -40,89 +30,27 @@ class CorruptDOCXError(DOCXError):
     pass
 
 
-def _xml(data: bytes) -> Element:
-    depth = count = 0
-    events = ElementTree.iterparse(
-        BytesIO(data),
-        events=("start", "end"),
-        forbid_dtd=True,
-        forbid_entities=True,
-        forbid_external=True,
-    )
-    for event, node in events:
-        if event == "start":
-            depth += 1
-            count += 1
-            if depth > MAX_DEPTH or count > MAX_ELEMENTS:
-                raise UnsafeDOCXError("DOCX XML exceeds structural limits")
-            if node.tag.startswith(STRICT):
-                node.tag = node.tag.replace(STRICT, W, 1)
-                node.attrib = {
-                    key.replace(STRICT, W, 1): val for key, val in node.items()
-                }
-        else:
-            depth -= 1
-    return events.root
+DOCX = Package(
+    "DOCX",
+    MAIN,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+    UnsafeDOCXError,
+    EncryptedDOCXError,
+    CorruptDOCXError,
+)
 
 
 def _parts(data: bytes) -> dict[str, Element]:
-    if data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
-        raise EncryptedDOCXError("encrypted or unsupported OLE document")
     parts = {}
-    seen = set()
-    remaining = MAX_BYTES
-    with ZipFile(BytesIO(data)) as archive:
-        entries = archive.infolist()
-        if len(entries) > MAX_ENTRIES or sum(e.file_size for e in entries) > MAX_BYTES:
-            raise UnsafeDOCXError("DOCX exceeds archive expansion limits")
-        for entry in entries:
-            name = entry.orig_filename
-            if entry.flag_bits & 1:
-                raise EncryptedDOCXError("encrypted DOCX")
-            if (
-                name.casefold() in seen
-                or "\\" in name
-                or ":" in name
-                or "\0" in name
-                or any(
-                    part in ("", ".", "..")
-                    for part in name.removesuffix("/").split("/")
-                )
-                or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
-            ):
-                raise UnsafeDOCXError("unsafe or unsupported DOCX archive entry")
-            seen.add(name.casefold())
-            xml = name.lower().endswith((".xml", ".rels"))
-            limit = min(remaining, MAX_XML) if xml else remaining
-            if entry.file_size > limit:
-                raise UnsafeDOCXError("DOCX part exceeds decompressed size limit")
-            with archive.open(entry) as stream:
-                raw = stream.read(limit + 1)
-            if len(raw) != entry.file_size or len(raw) > limit:
-                raise CorruptDOCXError("invalid DOCX entry size")
-            remaining -= len(raw)
-            if xml:
-                root = _xml(raw)
-                if name in (MAIN, STYLES, "[Content_Types].xml", "_rels/.rels"):
-                    parts[name] = root
-    if not {MAIN, "[Content_Types].xml", "_rels/.rels"} <= parts.keys():
-        raise CorruptDOCXError("missing required DOCX parts")
-    if not any(
-        node.tag
-        == "{http://schemas.openxmlformats.org/package/2006/content-types}Override"
-        and node.get("PartName") == "/" + MAIN
-        and node.get("ContentType")
-        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
-        for node in parts["[Content_Types].xml"]
-    ) or not any(
-        node.tag
-        == "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
-        and node.get("Type", "").endswith("/officeDocument")
-        and node.get("Target") in (MAIN, "/" + MAIN)
-        and node.get("TargetMode", "Internal") == "Internal"
-        for node in parts["_rels/.rels"]
-    ):
-        raise CorruptDOCXError("invalid DOCX main part")
+    for name, root in read_parts(data, DOCX):
+        if name in (MAIN, STYLES):
+            for node in root.iter():
+                if node.tag.startswith(STRICT):
+                    node.tag = node.tag.replace(STRICT, W, 1)
+                    node.attrib = {
+                        key.replace(STRICT, W, 1): val for key, val in node.items()
+                    }
+            parts[name] = root
     if parts[MAIN].tag != W + "document" or parts[MAIN].find(W + "body") is None:
         raise CorruptDOCXError("invalid DOCX document body")
     return parts
@@ -214,22 +142,7 @@ def _text(node: Element) -> Iterator[str]:
 
 
 def extract_docx(data: bytes) -> Iterator[Passage]:
-    try:
-        parts = _parts(data)
-    except DOCXError:
-        raise
-    except DefusedXmlException as exc:
-        raise UnsafeDOCXError("unsafe DOCX XML") from exc
-    except (
-        BadZipFile,
-        ParseError,
-        ZlibError,
-        ValueError,
-        LookupError,
-        EOFError,
-        NotImplementedError,
-    ) as exc:
-        raise CorruptDOCXError("corrupt or unsupported DOCX") from exc
+    parts = _parts(data)
     styles = {
         node.get(W + "styleId"): node
         for node in parts.get(STYLES, ())
@@ -272,11 +185,7 @@ DOCX_EXTRACTORS = {
             settings={
                 "story": "body",
                 "changes": "insertions-and-move-destinations",
-                "max_bytes": MAX_BYTES,
-                "max_xml": MAX_XML,
-                "max_entries": MAX_ENTRIES,
-                "max_depth": MAX_DEPTH,
-                "max_elements": MAX_ELEMENTS,
+                **LIMITS,
             },
         ),
         extract_docx,
