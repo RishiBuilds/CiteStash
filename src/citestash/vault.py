@@ -72,15 +72,17 @@ def _upgrade(db: sqlite3.Connection) -> None:
             db.execute("PRAGMA user_version = 3")
 
 
+def create_schema(db: sqlite3.Connection) -> None:
+    db.executescript(files("citestash").joinpath("schema.sql").read_text("utf-8"))
+    _upgrade(db)
+
+
 def _initialize(path: Path) -> None:
     with TemporaryDirectory(dir=path.parent) as temporary:
         staged = Path(temporary) / path.name
         staged.touch(mode=0o600, exist_ok=False)
         with closing(_connect(staged)) as db:
-            db.executescript(
-                files("citestash").joinpath("schema.sql").read_text("utf-8")
-            )
-            _upgrade(db)
+            create_schema(db)
         try:
             if os.name == "nt":
                 staged.rename(path)

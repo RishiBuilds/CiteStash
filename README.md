@@ -82,3 +82,36 @@ Format 1 starts with one LF-terminated JSON line containing `format_version`,
 `schema_version` and `sha256`. The remaining bytes are a standalone SQLite
 database. SHA-256 covers exactly those bytes. It detects accidental corruption
 and provides no proof of who made the backup.
+
+## Restore a vault
+
+```sh
+citestash restore research.csbackup
+citestash search quartz --vault research.restored --history
+citestash restore research.csbackup --vault ./recovered
+```
+
+The first command creates `research.restored` beside the backup. Use
+`--vault` to choose a new or empty local directory with an existing parent.
+Use a private location outside imported folders and other vaults. Linked
+paths and `..` components are rejected.
+
+To replace an existing CiteStash vault, close its clients first and supply
+`--overwrite`. The destination must use SQLite's DELETE journal mode and
+have no journal or WAL sidecars. Restore stages and checks the new database
+before atomically replacing the old file. Keep a separate backup if you
+need the old contents after a successful replacement.
+
+Restore accepts format 1, schema 3, a manifest of at most 4 KiB and a
+SQLite payload of at most 16 GiB. It needs temporary space for the snapshot
+and the rebuilt vault. It checks the checksum, page layout, database
+integrity, schema definitions, foreign keys, citations and search index.
+It copies data into a fresh local schema and rebuilds the index. These
+checks cannot establish who supplied the evidence or whether it is true.
+
+Restore preserves recorded source states without accessing the original
+folders. Device and inode bindings are local to a machine and are discarded.
+Explicitly run `citestash import FOLDER --vault research.restored` to bind a
+folder again. The first scan must see all previously present files before
+it can establish a new baseline. Missing folders never trigger a restore-time
+deletion.

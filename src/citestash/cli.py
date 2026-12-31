@@ -21,6 +21,7 @@ from .json_extract import (
 )
 from .pdf_extract import PDFError, pdf_extractor
 from .pptx_extract import PPTX_EXTRACTORS, PPTXError
+from .restore import restore_vault
 from .retrieval import retrieve
 from .scans import FileCounts, scan_root
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
@@ -227,6 +228,22 @@ def _backup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _restore(args: argparse.Namespace) -> int:
+    try:
+        destination = restore_vault(args.backup, args.vault, overwrite=args.overwrite)
+    except sqlite3.Error:
+        print("Restore failed: invalid or busy database", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, VaultError) as exc:
+        print(f"Restore failed: {_display(str(exc))}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Restore interrupted", file=sys.stderr)
+        return 130
+    print(f"Restored vault at {_display(str(destination))}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="citestash", description="Local evidence vault"
@@ -313,7 +330,24 @@ def main() -> int:
     backup.add_argument(
         "--overwrite", action="store_true", help="Replace an existing regular file"
     )
+    restore = commands.add_parser(
+        "restore",
+        help="Verify a backup and restore its evidence without scanning sources",
+    )
+    restore.add_argument("backup", type=Path, help="CiteStash backup file")
+    restore.add_argument(
+        "--vault",
+        type=Path,
+        help="Destination directory (default: BACKUP stem + .restored)",
+    )
+    restore.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing closed vault after verification",
+    )
     args = parser.parse_args()
+    if args.command == "restore":
+        return _restore(args)
     if args.command == "backup":
         return _backup(args)
     if args.command == "export":
