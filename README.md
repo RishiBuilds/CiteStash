@@ -142,7 +142,18 @@ can be shortened. Pass `next_after_id` as `after_id` for more sources.
 For long evidence, pass its ID and `next_offset` as `offset` to
 `fetch_passage` until no continuation remains.
 
-The server omits absolute vault and source-root metadata and masks recognizable
-absolute paths in document text. This filtering cannot remove all sensitive
-information from arbitrary documents. Only connect clients you trust with
-the vault's contents, including history.
+The server omits absolute vault and source-root metadata. Each item carries
+`altered` and `masked_fields`. When a recognizable local path is replaced
+with `[path]`, `altered` is true and `masked_fields` names each affected
+field, such as `text` or `excerpt`. Do not quote those fields as verbatim.
+Every page of a masked passage carries the warning. Offsets refer to the
+displayed text after masking. A literal `[path]` alone does not set the flag.
+Clipping and pagination are separate from masking. The vault retains the
+original text and citation ID.
+
+Masking recognizes Windows drive paths, UNC paths and common local directories
+such as `/home/` and `/Users/`. It preserves URLs, HTTP request targets,
+routes such as `/api/users`, Markdown code spans and fences, and common
+quoted code literals. This is a heuristic. A route and a local path can
+look identical, and code or URLs can contain sensitive details. Only
+connect clients you trust with the vault's contents, including history.

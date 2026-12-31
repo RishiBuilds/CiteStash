@@ -157,8 +157,60 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(self.snapshot(), before)
 
+    async def test_masking_preserves_urls_routes_code_and_original_citations(self):
+        public = (
+            "zircon https://example.org/home/team?q=/tmp/test#part http://localhost:8000/api/users\n"
+            "GET /api/users HTTP/1.1 and /v2/orders/:id or /users/42\n"
+            "open('/tmp/file'); const url = '/home/profile';\n"
+            "const route = '/api/users'; const ratio = a / b; // comment\n"
+            "count = total // 2\n"
+            "Use `open('/tmp/demo')` or `/api/users`.\n"
+            "```python\nprint('/home/demo/example.txt')\n```\n"
+            "Literal [path] is not a mask."
+        )
+        private = (
+            "beryl /home/example/file.txt, then GET /api/users and https://example.org/tmp/test.\n"
+            r'Follow "C:\Users\Demo User\file.md" or \\host\share\file.csv.'
+        )
+        masked = (
+            "beryl [path], then GET /api/users and https://example.org/tmp/test.\n"
+            'Follow "[path]" or [path].'
+        )
+        for name, text in (("code.md", public), ("local.txt", private)):
+            (self.root / name).write_bytes(text.encode())
+        self.scan()
+        before = self.snapshot()
+        async with Client(self.params, read_timeout_seconds=20) as client:
+            for term, original, expected in (
+                ("zircon", public, public),
+                ("beryl", private, masked),
+            ):
+                hit = (await self.call(client, "search", {"query": term}))["results"][0]
+                passage = (await self.call(client, "retrieve", {"question": term}))[
+                    "passages"
+                ][0]
+                fetched = await self.call(
+                    client, "fetch_passage", {"citation_id": hit["citation_id"]}
+                )
+                for item, field in (
+                    (hit, "excerpt"),
+                    (passage, "text"),
+                    (fetched, "text"),
+                ):
+                    self.assertEqual(item[field], expected)
+                    self.assertEqual(item["altered"], original != expected)
+                    self.assertEqual(
+                        item["masked_fields"], [field] if original != expected else []
+                    )
+                    self.assertEqual(item["citation_id"], hit["citation_id"])
+                with open_vault(self.vault, read_only=True) as db:
+                    self.assertEqual(
+                        fetch_passage(db, hit["citation_id"])["body"], original
+                    )
+        self.assertEqual(before, self.snapshot())
+
     async def test_long_unicode_paging_and_absolute_paths(self):
-        body = "opal " + ('💡"\\a' * 1400)
+        body = "opal /home/example/file.txt " + ('💡"\\a' * 1400)
         (self.root / "long.txt").write_text(body, encoding="utf-8")
         (self.root / "paths.txt").write_text(
             "topaz /home/example/private/file.txt\nC:\\Users\\example\\private\\note.md",
@@ -184,13 +236,17 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
                     client, "fetch_passage", {"citation_id": key, "offset": offset}
                 )
                 self.assertEqual(page["citation_id"], key)
+                self.assertTrue(page["altered"])
+                self.assertEqual(page["masked_fields"], ["text"])
                 parts.append(page["text"])
                 if "next_offset" not in page:
                     break
                 self.assertGreater(page["next_offset"], offset)
                 offset = page["next_offset"]
             self.assertGreater(len(parts), 1)
-            self.assertEqual("".join(parts), body)
+            self.assertEqual(
+                "".join(parts), body.replace("/home/example/file.txt", "[path]")
+            )
 
     def test_connections_are_query_only(self):
         def verify(db, _args):
