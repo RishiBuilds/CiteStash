@@ -12,7 +12,7 @@ A local-first evidence vault with a CLI, a glass-styled web UI and read-only acc
 
 [Quickstart](#quickstart) · [Screenshots](#screenshots) · [Usage](#usage) · [Formats](#supported-formats) · [Privacy](#privacy-and-security) · [Limitations](#known-limitations)
 
-<img src="docs/media/demo.gif" alt="Import three Atlas files, search for Atlas, open the 12 April citation, edit Launch.md outside CiteStash, re-import and compare both dates in History" width="720">
+<img src="docs/media/demo.gif" alt="Import three Atlas files, search for Atlas, open the 12 April citation, edit Launch.md outside CiteStash, re-import and compare both dates in History" width="560">
 
 <sub>Import, search, open a citation, edit the file, re-import and compare both versions.</sub>
 
@@ -34,14 +34,14 @@ The examples use synthetic files. A launch date changes from 12 April to 19 Apri
 
 | Search with citations                                                                                         | Read the saved passage                                                                              |
 | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| <img src="docs/media/search.png" alt="Atlas search results, each with a citation" width="420">                | <img src="docs/media/passage.png" alt="Latest passage showing 19 April" width="420">                |
+| <img src="docs/media/search.png" alt="Atlas search results, each with a citation" width="340">                | <img src="docs/media/passage.png" alt="Latest passage showing 19 April" width="340">                |
 | **See what each import changed**                                                                              | **Compare versions**                                                                                |
-| <img src="docs/media/import.png" alt="Import report showing one updated and two unchanged files" width="420"> | <img src="docs/media/history.png" alt="History view comparing Version 1 and Version 2" width="420"> |
+| <img src="docs/media/import.png" alt="Import report showing one updated and two unchanged files" width="340"> | <img src="docs/media/history.png" alt="History view comparing Version 1 and Version 2" width="340"> |
 
 <details>
 <summary>Open an earlier citation</summary>
 <br>
-<img src="docs/media/earlier.png" alt="Earlier Version 1 passage showing 12 April" width="640">
+<img src="docs/media/earlier.png" alt="Earlier Version 1 passage showing 12 April" width="480">
 
 In History, **Version 1 → View passages** still opens the 12 April extract.
 
