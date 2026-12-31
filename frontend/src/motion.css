@@ -1,0 +1,36 @@
+@media (prefers-reduced-motion: no-preference) {
+  .glass { --settle: cubic-bezier(.2, .8, .25, 1); }
+  .glass main { animation: view-in 190ms var(--settle); }
+  .result:nth-of-type(-n+5), .source, .version, .saved {
+    animation: row-in 200ms var(--settle) backwards;
+  }
+  .result:nth-of-type(2) { animation-delay: 20ms; }
+  .result:nth-of-type(3) { animation-delay: 40ms; }
+  .result:nth-of-type(4) { animation-delay: 60ms; }
+  .result:nth-of-type(5) { animation-delay: 80ms; }
+  .selection { animation: view-in 180ms var(--settle); }
+  .version[data-current=true]::after { animation: marker-in 230ms var(--settle); }
+  .passage[open] { animation: passage-in 280ms cubic-bezier(.18, .82, .24, 1.09); }
+  .palette[open] { animation: palette-in 180ms var(--settle); }
+  dialog[open]::backdrop { animation: shade-in 160ms ease-out; }
+
+  .scanning > svg { animation: scan-in 260ms var(--settle); }
+  .report > h2 svg, .counts dt svg { animation: marker-in 210ms var(--settle); }
+  .counts > div { animation: row-in 190ms var(--settle); }
+
+  .glass button:not(.source-link, .hit) {
+    transition: scale 150ms var(--settle), border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .glass button:enabled:active:not(.source-link, .hit) { scale: .97; }
+  .finder form, .field { transition: box-shadow 180ms ease; }
+}
+@keyframes view-in { from { translate: 0 6px; } }
+@keyframes row-in { from { translate: 0 8px; } }
+@keyframes passage-in { from { translate: 100% 0; } }
+@keyframes palette-in { from { translate: 0 -8px; scale: .985; } }
+@keyframes shade-in { from { opacity: 0; } }
+@keyframes scan-in { from { rotate: -120deg; } }
+@keyframes marker-in {
+  from { scale: .8; }
+  70% { scale: 1.06; }
+}
