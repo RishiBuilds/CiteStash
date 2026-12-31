@@ -7,7 +7,7 @@ Search your own files and see exactly where each result came from. CiteStash sav
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB.svg)](pyproject.toml)
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Import three Atlas files, search for Atlas, open the 12 April citation, edit Launch.md outside CiteStash, re-import and compare both dates in History" width="100%">
+  <img src="docs/media/demo.gif" alt="Import three Atlas files, search for Atlas, open the 12 April citation, edit Launch.md outside CiteStash, re-import and compare both dates in History" width="640">
   <br>
   <em>15-second demo: import three Atlas files, search, edit Launch.md outside CiteStash, re-import, and compare both cited versions in History.</em>
 </p>
@@ -38,11 +38,11 @@ The demo uses three synthetic Atlas files. After the launch date changes from 12
 
 | Import | Search |
 | --- | --- |
-| ![Re-import report showing one updated file and two unchanged files](docs/media/import.png)<br>One file updated, two unchanged. | ![Atlas search results showing the revised 19 April launch date, a packing list and team notes, each with a citation](docs/media/search.png)<br>Search returns cited hits for the latest version. |
+| <img src="docs/media/import.png" alt="Re-import report showing one updated file and two unchanged files" width="380"><br>One file updated, two unchanged. | <img src="docs/media/search.png" alt="Atlas search results showing the revised 19 April launch date, a packing list and team notes, each with a citation" width="380"><br>Search returns cited hits for the latest version. |
 | **Passage** | **History** |
-| ![Opened latest note passage showing 19 April](docs/media/passage.png)<br>Version 2 shows the updated 19 April launch date. | ![History view comparing Version 1 and Version 2](docs/media/history.png)<br>Compare both revisions in **History**. |
+| <img src="docs/media/passage.png" alt="Opened latest note passage showing 19 April" width="380"><br>Version 2 shows the updated 19 April launch date. | <img src="docs/media/history.png" alt="History view comparing Version 1 and Version 2" width="380"><br>Compare both revisions in **History**. |
 | **Earlier citation** | |
-| ![Opened earlier Version 1 citation showing 12 April](docs/media/earlier.png)<br>**Version 1 → View passages** still opens the 12 April extract. | |
+| <img src="docs/media/earlier.png" alt="Opened earlier Version 1 citation showing 12 April" width="380"><br>**Version 1 → View passages** still opens the 12 April extract. | |
 
 ## Quickstart
 
