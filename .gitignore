@@ -19,6 +19,7 @@ vault/
 vaults/
 backup/
 backups/
+*.csbackup
 export/
 exports/
 logs/

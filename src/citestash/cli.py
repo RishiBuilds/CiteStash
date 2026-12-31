@@ -8,6 +8,7 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
+from .backup import backup_vault
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
 from .docx_extract import DOCX_EXTRACTORS, DOCXError
 from .export import export_vault
@@ -212,6 +213,20 @@ def _export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _backup(args: argparse.Namespace) -> int:
+    try:
+        vault = _local_directory(args.vault or _default_vault(), existing=False)
+        backup_vault(vault, args.output, overwrite=args.overwrite)
+    except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+        print(f"Backup failed: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Backup interrupted", file=sys.stderr)
+        return 130
+    print("Backup verified")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="citestash", description="Local evidence vault"
@@ -288,7 +303,19 @@ def main() -> int:
         action="store_true",
         help="Atomically replace an existing regular file",
     )
+    backup = commands.add_parser(
+        "backup", help="Create and verify a plaintext snapshot of the complete vault"
+    )
+    backup.add_argument(
+        "output", type=Path, help="Backup file outside the vault and imported folders"
+    )
+    backup.add_argument("--vault", type=Path, help="Vault directory")
+    backup.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing regular file"
+    )
     args = parser.parse_args()
+    if args.command == "backup":
+        return _backup(args)
     if args.command == "export":
         return _export(args)
     if args.command == "ask":

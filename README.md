@@ -57,3 +57,28 @@ path key, version number and zero-based passage ordinal. Each record contains
 `version`, `version_id`, `passage_id`, `ordinal`, `status` and `is_current`.
 Status describes the source at export time. The current flag identifies its
 last saved revision, even if the source was subsequently deleted or failed.
+
+## Back up a vault
+
+```sh
+citestash backup research.csbackup
+citestash backup research.csbackup --vault ./vault --overwrite
+```
+
+Choose an existing private directory outside the vault and all imported
+folders. Allow room for two copies of the database during verification.
+The backup contains **plaintext**, including registered paths, extracted
+text, history, citation IDs and the search index. Original files are
+excluded. Keep a separate backup of those files.
+
+The command reads committed data through SQLite's online backup API. It
+checks the snapshot's application and schema versions, SQLite integrity,
+foreign keys and full-text index. It then rereads the staged backup and
+verifies its manifest and checksum before publishing it. Existing regular
+files require `--overwrite`. Linked destinations are rejected. A handled
+failure removes temporary output and preserves the previous backup.
+
+Format 1 starts with one LF-terminated JSON line containing `format_version`,
+`schema_version` and `sha256`. The remaining bytes are a standalone SQLite
+database. SHA-256 covers exactly those bytes. It detects accidental corruption
+and provides no proof of who made the backup.

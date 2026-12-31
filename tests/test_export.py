@@ -220,12 +220,12 @@ class ExportTests(unittest.TestCase):
             out.write_bytes(b"other writer")
 
         with (
-            patch("citestash.export.os.fsync", side_effect=create_competitor),
+            patch("citestash.output.os.fsync", side_effect=create_competitor),
             self.assertRaises(FileExistsError),
         ):
             export_vault(self.vault, out)
         with (
-            patch("citestash.export.os.replace", side_effect=OSError("failed publish")),
+            patch("citestash.output.os.replace", side_effect=OSError("failed publish")),
             self.assertRaises(OSError),
         ):
             export_vault(self.vault, out, overwrite=True)
