@@ -1,7 +1,6 @@
 import argparse
 import json
 import logging
-import os
 import sqlite3
 import sys
 from dataclasses import asdict
@@ -9,90 +8,18 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .backup import backup_vault
-from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
-from .docx_extract import DOCX_EXTRACTORS, DOCXError
 from .export import export_vault
-from .image_ocr import EXTENSIONS, OCRError, ocr_resolver
-from .json_extract import (
-    JSON_EXTRACTORS,
-    DuplicateKeyError,
-    JSONDepthError,
-    NonFiniteNumberError,
-)
-from .pdf_extract import PDFError, pdf_extractor
-from .pptx_extract import PPTX_EXTRACTORS, PPTXError
+from .ingestion import default_vault, failure_reason, import_folder, local_directory
 from .restore import restore_vault
 from .retrieval import retrieve
-from .scans import FileCounts, scan_root
+from .scans import FileCounts
 from .search import DEFAULT_LIMIT, MAX_LIMIT, search
-from .text import TEXT_EXTRACTORS
 from .vault import VaultError, open_vault
-from .xlsx_extract import XLSX_EXTRACTORS, XLSXError
-
-MAX_BYTES = 16 * 1024 * 1024
-
-
-def _default_vault() -> Path:
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
-        return Path(base) / "CiteStash" / "vault"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "CiteStash" / "vault"
-    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
-    return Path(base) / "citestash" / "vault"
-
-
-def _local_directory(path: Path, *, existing: bool) -> Path:
-    path = path.expanduser().absolute()
-    if (
-        ".." in path.parts
-        or path.drive.startswith("\\")
-        or (
-            os.name == "nt" and any(os.path.isreserved(part) for part in path.parts[1:])
-        )
-    ):
-        raise ValueError("Expected a local directory without traversal")
-    for part in reversed((path, *path.parents)):
-        if part.is_symlink() or part.is_junction():
-            raise ValueError("Linked directories are not allowed")
-    resolved = path.resolve(strict=existing)
-    if existing and not resolved.is_dir():
-        raise ValueError("Import source must be a directory")
-    return resolved
-
-
-def _failure_reason(exc: Exception) -> str:
-    if isinstance(exc, UnicodeDecodeError):
-        return "invalid UTF-8"
-    if isinstance(exc, UnicodeEncodeError):
-        return "invalid Unicode character"
-    if isinstance(exc, json.JSONDecodeError):
-        return f"invalid JSON at line {exc.lineno}, column {exc.colno}"
-    if isinstance(
-        exc,
-        (
-            MalformedCSVError,
-            DuplicateKeyError,
-            JSONDepthError,
-            NonFiniteNumberError,
-            PDFError,
-            DOCXError,
-            PPTXError,
-            XLSXError,
-            OCRError,
-        ),
-    ):
-        return str(exc)
-    if isinstance(exc, OSError):
-        return exc.strerror or str(exc)
-    if type(exc) is ValueError and str(exc) == "Source exceeds size limit":
-        return "file exceeds 16 MiB limit"
-    return type(exc).__name__
 
 
 def _report(status: str, relative: str, reason: str | Exception) -> None:
     if isinstance(reason, Exception):
-        reason = _failure_reason(reason)
+        reason = failure_reason(reason)
     print(f"{status} {relative!a}: {reason}", file=sys.stderr)
 
 
@@ -100,30 +27,9 @@ def _import(folder: Path, vault: Path) -> int:
     counts = FileCounts()
     complete = False
     try:
-        root = _local_directory(folder, existing=True)
-        directory = _local_directory(vault, existing=False)
-        if root.is_relative_to(directory) or directory.is_relative_to(root):
-            raise ValueError("Source and vault directories must not overlap")
-        if (root / "vault.sqlite3").exists(follow_symlinks=False):
-            raise ValueError("Cannot import a vault directory")
-        with open_vault(directory) as db:
-            ocr = ocr_resolver(root, _default_vault().parent / "tools" / "ocr")
-            result = scan_root(
-                db,
-                root,
-                TEXT_EXTRACTORS
-                | CSV_EXTRACTORS
-                | JSON_EXTRACTORS
-                | {".pdf": lambda: pdf_extractor(ocr())}
-                | DOCX_EXTRACTORS
-                | PPTX_EXTRACTORS
-                | XLSX_EXTRACTORS
-                | dict.fromkeys(EXTENSIONS, lambda: ocr().image()),
-                max_bytes=MAX_BYTES,
-                report=_report,
-                progress=counts,
-            )
-            complete = result.complete
+        complete = import_folder(
+            folder, vault, report=_report, progress=counts
+        ).complete
     except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
         _report("incomplete", str(folder), str(exc))
     except KeyboardInterrupt:
@@ -141,7 +47,7 @@ def _display(text: str) -> str:
 
 def _search(args: argparse.Namespace) -> int:
     try:
-        directory = _local_directory(args.vault or _default_vault(), existing=False)
+        directory = local_directory(args.vault or default_vault(), existing=False)
         with open_vault(directory, read_only=True) as db:
             results = search(db, args.query, limit=args.limit, history=args.history)
     except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
@@ -169,7 +75,7 @@ def _search(args: argparse.Namespace) -> int:
 
 def _ask(args: argparse.Namespace) -> int:
     try:
-        directory = _local_directory(args.vault or _default_vault(), existing=False)
+        directory = local_directory(args.vault or default_vault(), existing=False)
         with open_vault(directory, read_only=True) as db:
             db.execute("BEGIN")
             result = retrieve(db, args.question)
@@ -196,7 +102,7 @@ def _ask(args: argparse.Namespace) -> int:
 
 def _export(args: argparse.Namespace) -> int:
     try:
-        vault = _local_directory(args.vault or _default_vault(), existing=False)
+        vault = local_directory(args.vault or default_vault(), existing=False)
         count = export_vault(
             vault,
             args.output,
@@ -216,7 +122,7 @@ def _export(args: argparse.Namespace) -> int:
 
 def _backup(args: argparse.Namespace) -> int:
     try:
-        vault = _local_directory(args.vault or _default_vault(), existing=False)
+        vault = local_directory(args.vault or default_vault(), existing=False)
         backup_vault(vault, args.output, overwrite=args.overwrite)
     except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
         print(f"Backup failed: {exc}", file=sys.stderr)
@@ -349,10 +255,34 @@ def main() -> int:
         "mcp", help="Serve read-only evidence tools over MCP stdio"
     )
     mcp.add_argument("--vault", type=Path, help="Existing vault directory")
+    serve = commands.add_parser("serve", help="Run the local JSON API on 127.0.0.1")
+    serve.add_argument("--vault", type=Path, help="Vault directory")
+    serve.add_argument(
+        "--root",
+        type=Path,
+        action="append",
+        default=[],
+        help="Authorize an import folder for this session (repeatable)",
+    )
+    serve.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Local port (0 selects an available port)",
+    )
     args = parser.parse_args()
+    if args.command == "serve":
+        from .web import serve
+
+        try:
+            serve(args.vault or default_vault(), args.root, args.port)
+        except (OSError, ValueError, VaultError, sqlite3.Error) as exc:
+            print(f"Could not start local API: {_display(str(exc))}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "mcp":
         try:
-            vault = _local_directory(args.vault or _default_vault(), existing=True)
+            vault = local_directory(args.vault or default_vault(), existing=True)
             with open_vault(vault, read_only=True):
                 pass
         except (OSError, ValueError, VaultError, sqlite3.Error):
@@ -375,6 +305,6 @@ def main() -> int:
     if args.command == "import":
         logging.getLogger("pypdf").setLevel(logging.CRITICAL + 1)
         logging.getLogger("citestash.revisions").addHandler(logging.NullHandler())
-        return _import(args.folder, args.vault or _default_vault())
+        return _import(args.folder, args.vault or default_vault())
     parser.print_help()
     return 0

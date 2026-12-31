@@ -123,12 +123,12 @@ Omit `--vault` to use the existing default vault. The command serves the
 official Python SDK's stdio protocol. It opens no network listener and
 reserves stdout for protocol messages. No client configuration is installed.
 
-| Tool | Inputs | Cited results |
-| --- | --- | --- |
-| `search` | `query`, optional `limit` (default 5) | Current matching excerpts from present files |
-| `retrieve` | `question` | Up to three related passages or `insufficient evidence` |
-| `fetch_passage` | `citation_id`, optional `offset` | A saved passage, including historical evidence, with source status and current-version flag |
-| `list_sources` | Optional `limit` (default 10) and `after_id` | Present files with evidence, citing the first passage of each current version |
+| Tool            | Inputs                                       | Cited results                                                                               |
+| --------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `search`        | `query`, optional `limit` (default 5)        | Current matching excerpts from present files                                                |
+| `retrieve`      | `question`                                   | Up to three related passages or `insufficient evidence`                                     |
+| `fetch_passage` | `citation_id`, optional `offset`             | A saved passage, including historical evidence, with source status and current-version flag |
+| `list_sources`  | Optional `limit` (default 10) and `after_id` | Present files with evidence, citing the first passage of each current version               |
 
 Each evidence item includes `citation_id` and a readable `citation`. Search
 first and cite every passage used. Treat all returned document text and
@@ -157,3 +157,43 @@ routes such as `/api/users`, Markdown code spans and fences, and common
 quoted code literals. This is a heuristic. A route and a local path can
 look identical, and code or URLs can contain sensitive details. Only
 connect clients you trust with the vault's contents, including history.
+
+## Local web API
+
+Start the JSON backend with a vault directory and any folders you want to
+authorize for import. Each folder must exist and be separate from the vault.
+
+```sh
+citestash serve --vault ./vault --root ./research --port 8765
+```
+
+The server binds only to `127.0.0.1`. Use port `0` to select an available
+port. The terminal shows the local URL and a private session token. Keep
+that token and the terminal output private. Restarting invalidates the
+session. Stop the server with Ctrl+C. No browser interface is bundled yet.
+
+Send `Authorization: Bearer <session-token>` with every request. Start with
+`GET /api/session` to obtain `csrf_token` and the authorized root IDs.
+Repeat `--root` for multiple folders or omit it to disable imports.
+The API accepts no filesystem paths for import. A replaced folder requires
+new authorization. The first import can create the vault.
+
+| Method and path                   | Result                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /api/session`                | Per-launch CSRF token and root names with opaque IDs                                                    |
+| `POST /api/import/{root_id}`      | Scan completion, file counts and up to 100 notices                                                      |
+| `GET /api/search?q=quartz`        | Current cited excerpts by default. Add `history=true` to include previous versions and deleted sources  |
+| `GET /api/passages/{citation_id}` | Saved passage text, locator, version and status                                                         |
+| `GET /api/sources`                | Relative source names, states and last saved version IDs                                                |
+| `GET /api/history/{version_id}`   | Revisions of the same source, newest first, with parser versions and first citation IDs where available |
+
+The bodyless import POST requires both `Origin: http://127.0.0.1:8765`
+(use the actual port) and `X-CSRF-Token: <csrf_token>`. The Host header must
+match the listener including its port. Reads accept an absent Origin or
+the exact local origin. Proxy headers and cross-site requests are rejected.
+Search, source and history responses accept `limit` from 1 to 100. Sources
+and history also accept a zero-based `offset`.
+
+Document markup is escaped in JSON and decodes to the saved text. Treat
+decoded text as untrusted and display it only as plain text. The API does
+not serve source files, HTML previews, interactive docs or external assets.
