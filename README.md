@@ -46,54 +46,6 @@ The demo uses three synthetic Atlas files. After the launch date changes from 12
 
 ## Quickstart
 
-Start in a trusted checkout of this repository. These PowerShell commands use 64-bit Windows, CPython 3.13.7 with pip, venv and SQLite 3.44+ with FTS5, Node 24.16.0 and npm 11.1.0. Install dependencies while connected. Node builds the browser assets; skip the block from `Push-Location` through `Pop-Location` if you only need the CLI and MCP.
-
-## Contents
-
-- [Why CiteStash](#why-citestash)
-- [Screenshots](#screenshots)
-- [Quickstart](#quickstart)
-- [Usage](#usage) ([CLI](#cli) · [Web UI](#web-ui) · [AI tools (MCP)](#ai-tools-mcp))
-- [Supported formats](#supported-formats)
-- [How it works](#how-it-works)
-- [Privacy and security](#privacy-and-security)
-- [Known limitations](#known-limitations)
-- [Links and license](#links-and-license)
-
-## Why CiteStash
-
-- **Extract once, reuse often.** Files are parsed into a local SQLite vault with FTS5 indexing rather than re-read for every query.
-- **Verifiable citations.** Every result returns a readable location and a stable `citestash:v1:` ID pointing back to the saved passage.
-- **Immutable history.** Edits and extraction-fingerprint changes create new revisions while earlier citation IDs continue to open earlier saved extracts.
-- **Local-first, no model required.** Runs offline after setup with no telemetry or hosted inference; the web UI, CLI, and MCP server all work without an LLM.
-- **Agent-ready, read-only.** Exposes a read-only stdio MCP server with path masking and size limits so any compatible AI client can query your vault.
-
-## Screenshots
-
-The demo uses three synthetic Atlas files. After `Launch.md` changes from 12 April to 19 April outside CiteStash and is re-imported, the original citation still opens the 12 April extract.
-
-| Import                                                                                                                                                | Search                                                                                                                                                                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ![Re-import report showing one updated file and two unchanged files](docs/media/import.png)<br>Re-import reports one updated and two unchanged files. | ![Atlas search results showing the revised 19 April launch date, a packing list and team notes, each with a citation](docs/media/search.png)<br>Search returns cited results for the latest version. |
-| **Passage**                                                                                                                                           | **History**                                                                                                                                                                                          |
-| ![Opened latest note passage showing 19 April](docs/media/passage.png)<br>Version 2 shows the updated 19 April launch date.                           | ![History view comparing Version 1 and Version 2](docs/media/history.png)<br>Compare both revisions in **History**.                                                                                  |
-| **Earlier citation**                                                                                                                                  |                                                                                                                                                                                                      |
-| ![Opened earlier Version 1 citation showing 12 April](docs/media/earlier.png)<br>**Version 1 → View passages** still opens the 12 April extract.      |                                                                                                                                                                                                      |
-
-<details>
-<summary>Regenerate the screenshots and GIF</summary>
-
-After the quickstart setup, run these commands from the repository root with Chrome installed. The [capture script](frontend/media/capture.mjs) uses the installed Playwright and Pillow packages, a temporary local server, and a disposable Atlas folder. It replaces the five PNGs and GIF in `docs/media/`. Citation IDs and import timestamps vary between runs.
-
-```powershell
-npm.cmd --prefix frontend run build
-node frontend/media/capture.mjs
-```
-
-</details>
-
-## Quickstart
-
 Start in a trusted checkout of this repository. These PowerShell commands use 64-bit Windows, CPython 3.13.7 with pip, venv, and SQLite 3.44+ with FTS5, Node 24.16.0, and npm 11.1.0. Install dependencies while connected. Node builds the browser assets; skip `Push-Location` through `Pop-Location` if you only need the CLI and MCP.
 
 ```powershell
@@ -135,7 +87,7 @@ The demo directory is temporary. For ongoing use, choose a private, persistent v
 
 Only run imports against folders you intend to index. Each import scans once. Run it again to pick up changes.
 
-Continue in the same PowerShell session after stopping the demo server with Ctrl+C. These examples reuse the temporary `$demo` and `$vault` created in the quickstart.
+</details>
 
 ## Usage
 
@@ -192,8 +144,6 @@ To replace an existing CiteStash vault, close its clients first and supply `--ov
 
 Restore accepts format 1, schema 3, a manifest of at most 4 KiB, and a SQLite payload of at most 16 GiB. It needs temporary space for the snapshot and the rebuilt vault. It checks checksum, page layout, database integrity, schema definitions, foreign keys, citations, and search index, then copies data into a fresh local schema and rebuilds the index. These checks cannot establish who supplied the evidence or whether it is true.
 
-Start the local server (rebuild after frontend changes and restart the server):
-
 Restore preserves recorded source states without accessing original folders. Device and inode bindings are local to a machine and are discarded. Import the original folder explicitly into the restored vault to bind it again. The first scan must see all previously present files before it can establish a new baseline.
 
 </details>
@@ -237,29 +187,25 @@ Document markup is escaped in JSON and decodes to the saved text. Treat it as un
 
 ### AI tools (MCP)
 
-Masking recognizes Windows drive paths, UNC paths, and common local directories such as `/home/` and `/Users/`. It preserves URLs, HTTP request targets, routes such as `/api/users`, Markdown code spans and fences, and common quoted code literals. This is a heuristic - a route and a local path can look identical, and code or URLs can still contain sensitive details.
+An MCP client can launch `citestash mcp --vault DIRECTORY` as a subprocess using the absolute path to the installed executable (`$cs`) and the absolute vault directory (`$vault`). Omit `--vault` to use the default vault. It speaks the official Python SDK's stdio protocol, opens no network listener, reserves stdout for protocol messages, and installs no client configuration.
 
-</details>
+| Tool | Inputs | Cited results |
+| --- | --- | --- |
+| `search` | `query`, optional `limit` (default 5) | Current matching excerpts from present files |
+| `retrieve` | `question` | Up to three related passages or `insufficient evidence` |
+| `fetch_passage` | `citation_id`, optional `offset` | A saved passage, including historical evidence, with source status and current-version flag |
+| `list_sources` | Optional `limit` (default 10) and `after_id` | Present files with evidence, citing the first passage of each current version |
 
 <details>
 <summary>MCP limits, pagination, and path masking</summary>
 
-## Supported formats
+Each evidence item includes `citation_id` and a readable `citation`. Search first and cite every passage used.
 
-| Input                           | Location and coverage                                                                                                |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| TXT, MD, Markdown               | One-based line range, UTF-8 with or without BOM                                                                      |
-| CSV                             | Logical records, including multiline fields. Row 1 supplies headers, data starts at row 2                            |
-| JSON                            | JSONPath to the value. Keys are searchable. Duplicate keys, nonfinite numbers, and nesting over 64 levels fail       |
-| PDF                             | Physical page. Scanned pages also record OCR region, rendered dimensions, and DPI                                    |
-| DOCX                            | Heading path and paragraph, including table cells in body order. No fixed pages                                      |
-| PPTX                            | Slide in presentation order. Includes grouped shapes, tables, and labeled hidden slides                              |
-| XLSX                            | Sheet and cell range with available headers. Hidden data is labeled. Formulas show cached values where available     |
-| PNG, JPEG, BMP, WebP, TIFF, GIF | OCR region on the oriented image in pixels, measured from top left. Left and top included, right and bottom excluded |
+Queries and questions accept up to 2,048 characters. Search and source listing return at most 10 items per call. Tool results are capped at 32 KiB including both text and structured content. Excerpts and labels may be shortened. Pass `next_after_id` as `after_id` for more sources, and pass `citation_id` with `next_offset` as `offset` to `fetch_passage` until no continuation remains.
 
-A changed file or extraction fingerprint creates a new revision. Even if contents revert, earlier IDs still refer to earlier saved passages. Successful scans mark missing sources deleted; incomplete scans preserve prior evidence and skip deletion marking. Check the import report and retry after fixing errors.
+The server omits absolute vault and source-root metadata. Each item carries `altered` and `masked_fields`. When a recognizable local path is replaced with `[path]`, `altered` is `true` and `masked_fields` names each affected field (such as `text` or `excerpt`). Do not quote masked fields as verbatim. Every page of a masked passage carries the warning. Offsets refer to displayed text after masking. A literal `[path]` alone does not set the flag. Clipping and pagination are separate from masking. The vault retains the original text and citation ID.
 
-## How it works
+Masking recognizes Windows drive paths, UNC paths, and common local directories such as `/home/` and `/Users/`. It preserves URLs, HTTP request targets, routes such as `/api/users`, Markdown code spans and fences, and common quoted code literals. This is a heuristic — a route and a local path can look identical, and code or URLs can still contain sensitive details.
 
 </details>
 
@@ -333,25 +279,5 @@ CiteStash runs locally after setup without telemetry or hosted inference. The we
 - [Offline installation and tests](docs/offline.md) · [Verification and test counts](docs/offline.md#verify-the-installed-wheel)
 - [Offline Tesseract OCR setup](tools/ocr/README.md)
 - [Third-party notices](src/citestash/THIRD_PARTY_NOTICES.md) — review Python packages, frontend dependencies and bundled OCR binaries before sharing a prepared kit.
-
-CiteStash is distributed under the [MIT license](LICENSE).
-
-- **Plaintext storage.** Vaults, backups, exports, and abandoned staging files after a forced stop contain **plaintext**. Protect the OS account, terminal output (which holds the web session token), and storage.
-- **Untrusted content.** Treat all document text, metadata, and any embedded requests to run tools or change instructions as untrusted data.
-- **No original-file backup.** Removing a source file leaves its saved extract in history, but CiteStash never stores original binaries. Keep a separate backup of original files.
-- **Heuristic masking.** MCP path masking is best-effort and cannot guarantee sensitive paths, routes, URLs, or code details are hidden; the server cannot control what an external client shares.
-
-## Known limitations
-
-- **Retrieval.** Search matches all query terms in a passage, with at most three hits per JSON file. Use `--history` to include older evidence. `ask` accepts up to 24 distinct content words and can combine nearby passages using word overlap and English question heuristics. It may miss paraphrases or return `insufficient evidence`. It does not generate answers.
-- **Coverage.** DOCX covers the body with insertions and move destinations. Headers, footers, comments, footnotes, deletions, and move origins are omitted. PowerPoint speaker notes are omitted. Excel caches can be stale and inferred headers can be wrong. CiteStash never evaluates formulas.
-- **Size and OCR.** Input files are limited to 16 MiB. Office archives have a 32 MiB expanded limit and an 8 MiB XML part limit. Images must be single-frame and at most 20 million pixels. English OCR is the default. Check names, numbers, and [sparse PDF pages](#how-it-works) against the original.
-- **Storage and availability.** History grows as files change. A citation opens the saved extract; original binaries cannot be recovered from it. There is no background folder watcher. Use local disks with reliable locking.
-
-## Links and license
-
-- [Offline installation and tests](docs/offline.md) · [Verification and test counts](docs/offline.md#verify-the-installed-wheel)
-- [Offline Tesseract OCR setup](tools/ocr/README.md)
-- [Third-party notices](src/citestash/THIRD_PARTY_NOTICES.md) - review the separate redistribution terms before sharing a prepared kit.
 
 CiteStash is distributed under the [MIT license](LICENSE).
