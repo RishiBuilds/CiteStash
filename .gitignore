@@ -7,6 +7,10 @@ dist/
 .coverage
 .ruff_cache/
 .pytest_cache/
+node_modules/
+src/citestash/ui_dist/
+frontend/test-results/
+frontend/playwright-report/
 
 .env
 .env.*

@@ -158,6 +158,42 @@ quoted code literals. This is a heuristic. A route and a local path can
 look identical, and code or URLs can contain sensitive details. Only
 connect clients you trust with the vault's contents, including history.
 
+## Search in the local web app
+
+From the repository root with the editable Python environment activated,
+build the UI once before starting the server. Use Node 24.16.0 and the
+checked-in npm lockfile. Rebuild and restart after frontend changes.
+
+```sh
+cd frontend
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+cd ..
+citestash serve --vault ./vault
+```
+
+Open the exact loopback URL printed in the terminal. Paste the session
+token into **Open your vault**. Keep it out of the address bar. The app
+sends it in the Authorization header and keeps it only in memory. Locking
+or refreshing clears browser access. Stop the server to invalidate the
+token itself. No browser extension or AI client is needed.
+
+Search returns up to 50 matching passages from current, present sources.
+Select a result to read the full saved text and copy its readable citation
+and ID. Use Escape or the close button to return to results. Import files
+through the CLI before searching.
+
+FastAPI serves the shell and local assets from the same origin as the API.
+The built app runs offline, without a Vite server, external fonts or analytics.
+Only the shell and its fixed assets are public. A fresh script nonce and a
+default-deny Content Security Policy restrict the page. Document contents
+are rendered as text.
+
+For the browser tests, run `npx playwright install chromium` once inside
+`frontend`, then `npm test` after building. The tests use synthetic data
+and a temporary loopback server. To use installed Chrome instead, set
+`CITESTASH_BROWSER=chrome` in the test environment.
+
 ## Local web API
 
 Start the JSON backend with a vault directory and any folders you want to
@@ -170,7 +206,7 @@ citestash serve --vault ./vault --root ./research --port 8765
 The server binds only to `127.0.0.1`. Use port `0` to select an available
 port. The terminal shows the local URL and a private session token. Keep
 that token and the terminal output private. Restarting invalidates the
-session. Stop the server with Ctrl+C. No browser interface is bundled yet.
+session. Stop the server with Ctrl+C. Without a UI build, only the API is available.
 
 Send `Authorization: Bearer <session-token>` with every request. Start with
 `GET /api/session` to obtain `csrf_token` and the authorized root IDs.

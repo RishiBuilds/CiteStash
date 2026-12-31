@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 import socket
 import sqlite3
@@ -11,7 +12,7 @@ from uuid import UUID
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .ingestion import failure_reason, import_folder, local_directory, validate_root
 from .scans import FileCounts, _identity
@@ -19,6 +20,40 @@ from .search import fetch_passage, search
 from .vault import VaultError, open_vault
 
 HOST = "127.0.0.1"
+BASE_POLICY = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
+
+
+def _ui_files():
+    folder = Path(__file__).with_name("ui_dist")
+    index = folder / "index.html"
+    assets = folder / "assets"
+    if (
+        folder.is_symlink()
+        or folder.is_junction()
+        or not index.is_file()
+        or index.is_symlink()
+    ):
+        return {}
+    files = {"/": index.read_bytes()}
+    if assets.is_dir() and not assets.is_symlink() and not assets.is_junction():
+        for file in assets.iterdir():
+            if (
+                re.fullmatch(r"index-[\w-]+\.(js|css)|mark\.svg", file.name)
+                and file.is_file()
+                and not file.is_symlink()
+            ):
+                files["/assets/" + file.name] = file.read_bytes()
+    return files
+
+
+def _ui_response(path, content):
+    if path == "/":
+        nonce = secrets.token_urlsafe(24)
+        html = content.replace(b"<script ", f'<script nonce="{nonce}" '.encode())
+        policy = f"{BASE_POLICY}; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self'; img-src 'self'; connect-src 'self'"
+        return HTMLResponse(html, headers={"Content-Security-Policy": policy})
+    mime = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+    return Response(content, media_type=mime[Path(path).suffix])
 
 
 class _JSON(JSONResponse):
@@ -43,7 +78,7 @@ def _matches(request: Request, name: str, expected: str) -> bool:
     )
 
 
-def _guard(request: Request, authority: str, session: str, csrf: str):
+def _guard(request: Request, authority: str, session: str, csrf: str, ui):
     if request.headers.getlist("host") != [authority]:
         return _deny(400, "Invalid Host")
     if any(k == "forwarded" or k.startswith("x-forwarded-") for k in request.headers):
@@ -54,6 +89,9 @@ def _guard(request: Request, authority: str, session: str, csrf: str):
     write = request.method not in ("GET", "HEAD")
     if (write or origins) and origins != ["http://" + authority]:
         return _deny(403, "Invalid Origin")
+    path = request.scope["path"]
+    if request.method == "GET" and path in ui:
+        return _ui_response(path, ui[path])
     if not _matches(request, "authorization", "Bearer " + session):
         return _deny(401, "Session required")
     if write and not _matches(request, "x-csrf-token", csrf):
@@ -64,7 +102,6 @@ def _guard(request: Request, authority: str, session: str, csrf: str):
         "content-length"
     ) not in ([], ["0"]):
         return _deny(400, "Request bodies are unsupported")
-    path = request.scope["path"]
     if ".." in path.split("/") or "\\" in path:
         return _deny(400, "Invalid path")
     return None
@@ -115,19 +152,20 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
         authorized[secrets.token_urlsafe(18)] = (root, _identity(root))
     csrf = secrets.token_urlsafe(32)
     importing = Lock()
+    ui = _ui_files()
     app = FastAPI(
         openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False
     )
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
-        response = _guard(request, f"{HOST}:{port}", session, csrf)
+        response = _guard(request, f"{HOST}:{port}", session, csrf, ui)
         if response is None:
             response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", BASE_POLICY)
         response.headers.update(
             {
                 "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "Cross-Origin-Resource-Policy": "same-origin",
