@@ -76,6 +76,14 @@ class WebTests(unittest.TestCase):
         database = self.vault / "vault.sqlite3"
         before = database.read_bytes(), database.stat().st_mtime_ns
         self.assertEqual(self.get("/api/sources")[0]["state"], "deleted")
+        self.assertEqual(self.get("/api/sources?state=present"), [])
+        self.assertEqual(len(self.get("/api/sources?state=deleted")), 1)
+        passages = "/api/versions/" + hit["version_id"] + "/passages"
+        self.assertEqual(self.client.get(passages).status_code, 401)
+        self.assertEqual(
+            self.get(passages + "?limit=1")[0]["citation_id"], hit["citation_id"]
+        )
+        self.assertEqual(self.get(passages + "?offset=1"), [])
         self.assertEqual(self.get(path)["body"], MARKUP)
         self.assertEqual(
             self.get("/api/search?q=quartz&history=true")[0]["citation_id"],
@@ -200,6 +208,8 @@ class WebTests(unittest.TestCase):
             "/api/search?q=x&limit=101",
             "/api/search?q=%20",
             "/api/history/bad",
+            "/api/versions/bad/passages",
+            "/api/sources?state=invalid",
             "/api/passages/invalid",
         ]:
             self.assertEqual(self.client.get(path, headers=AUTH).status_code, 400)

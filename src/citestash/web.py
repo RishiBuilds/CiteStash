@@ -7,6 +7,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from uuid import UUID
 
 import uvicorn
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .ingestion import failure_reason, import_folder, local_directory, validate_root
 from .scans import FileCounts, _identity
-from .search import fetch_passage, search
+from .search import _EVIDENCE, _FIELDS, _result, fetch_passage, search
 from .vault import VaultError, open_vault
 
 HOST = "127.0.0.1"
@@ -207,14 +208,28 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
             if _identity(root) != identity:
                 raise HTTPException(409, "Import root changed")
             notices = []
+            omitted = 0
 
             def report(status, relative, reason):
-                if len(notices) < 100:
-                    if isinstance(reason, Exception):
-                        reason = failure_reason(reason)
-                    notices.append(
-                        {"status": status, "source": relative, "reason": reason[:512]}
-                    )
+                nonlocal omitted
+                if len(notices) == 100:
+                    omitted += 1
+                    # Don't let a long list of skips hide failures or scan errors.
+                    if status not in ("failed", "incomplete"):
+                        return
+                    for i, notice in enumerate(notices):
+                        if notice["status"] in ("skipped", "warning"):
+                            notices.pop(i)
+                            break
+                    else:
+                        if status != "incomplete":
+                            return
+                        notices.pop()
+                if isinstance(reason, Exception):
+                    reason = failure_reason(reason)
+                notices.append(
+                    {"status": status, "source": relative, "reason": reason[:512]}
+                )
 
             result = import_folder(root, vault, report=report, progress=FileCounts())
             return _JSON(
@@ -222,6 +237,7 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
                     "complete": result.complete,
                     "counts": asdict(result.counts),
                     "notices": notices,
+                    "omitted_notices": omitted,
                 }
             )
         finally:
@@ -246,7 +262,9 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
 
     @app.get("/api/sources")
     def sources(
-        limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=2**31 - 1)
+        limit: int = Query(50, ge=1, le=100),
+        offset: int = Query(0, ge=0, le=2**31 - 1),
+        state: Literal["present", "deleted", "failed", "pending"] | None = None,
     ):
         with open_vault(vault, read_only=True) as db:
             db.row_factory = sqlite3.Row
@@ -254,9 +272,10 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
                 """
                 SELECT r.alias AS root,s.relative_path AS source,s.state,s.current_version_id AS version_id
                 FROM sources s JOIN roots r ON s.root_id=r.id
+                WHERE ? IS NULL OR s.state=?
                 ORDER BY s.id LIMIT ? OFFSET ?
             """,
-                (limit, offset),
+                (state, state, limit, offset),
             )
             return _JSON([dict(row) for row in rows])
 
@@ -268,6 +287,22 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
     ):
         with open_vault(vault, read_only=True) as db:
             return _JSON(_version_history(db, version_id, limit, offset))
+
+    @app.get("/api/versions/{version_id}/passages")
+    def version_passages(
+        version_id: UUID,
+        limit: int = Query(20, ge=1, le=100),
+        offset: int = Query(0, ge=0, le=2**31 - 1),
+    ):
+        with open_vault(vault, read_only=True) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                f"""SELECT {_FIELDS}, substr(p.body,1,481) AS excerpt
+                    FROM {_EVIDENCE} WHERE v.id=?
+                    ORDER BY p.ordinal LIMIT ? OFFSET ?""",
+                (str(version_id), limit, offset),
+            )
+            return _JSON([_result(row) for row in rows])
 
     return app
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { VaultArt } from './Art'
+import { ImportScreen, History } from './VaultScreens'
 import './style.css'
 
 const paths = {
@@ -24,11 +25,14 @@ function Icon({ name }) {
     strokeLinejoin="round"><path d={paths[name]} /></svg>
 }
 
-async function request(path, token, signal) {
+async function request(path, token, signal, csrf) {
+  const headers = { Authorization: 'Bearer ' + token }
+  if (csrf) headers['X-CSRF-Token'] = csrf
   const response = await fetch('/api/' + path, {
-    headers: { Authorization: 'Bearer ' + token },
+    method: csrf ? 'POST' : 'GET', headers,
     cache: 'no-store', redirect: 'error', credentials: 'omit', signal,
   })
+  if (csrf && response.status === 409) throw (await response.json()).detail
   if (!response.ok) throw response.status
   return response.json()
 }
@@ -51,8 +55,8 @@ function Unlock({ onOpen, expired }) {
     setError('')
     const controller = pending.current = new AbortController()
     try {
-      await request('session', token, controller.signal)
-      if (!controller.signal.aborted) onOpen(token)
+      const info = await request('session', token, controller.signal)
+      if (!controller.signal.aborted) onOpen(token, info)
     } catch (status) {
       if (controller.signal.aborted) return
       setBusy(false)
@@ -115,11 +119,11 @@ function Passage({ hit, read, close }) {
       <button className="icon" aria-label="Close passage" onClick={close}><Icon name="close" /></button>
     </div>
     <div className="reader">
-      <p className="citation">{hit.citation}</p>
+      <p className="citation">{data?.citation || hit.citation}</p>
       {failed ? <p role="alert">This passage could not be opened.</p> : !data ?
         <p role="status">Loading passage…</p> : <>
         {(!data.is_current || data.state !== 'present') &&
-          <p className="notice">Saved version · {data.is_current ? data.state : 'superseded'}</p>}
+          <p className="notice">Saved version{!data.is_current && ' · superseded'} · Source {data.state}</p>}
         <div className="body" dir="auto">{data.body}</div>
         <button className="secondary" onClick={copyCitation}>
           <Icon name={copy === 'Copied' ? 'check' : 'copy'} />{copy}
@@ -131,13 +135,12 @@ function Passage({ hit, read, close }) {
   </dialog>
 }
 
-function Search({ read }) {
+function Search({ read, onPassage }) {
   const pending = useRef()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const [selected, setSelected] = useState(null)
   useEffect(() => () => pending.current?.abort(), [])
 
   async function find(event) {
@@ -154,7 +157,7 @@ function Search({ read }) {
     } catch (status) {
       if (controller.signal.aborted) return
       if (status === 'secret') setMessage('Remove the session token from your search.')
-      else if (status === 409) setMessage('Vault unavailable. Check the vault directory and import files with the CLI.')
+      else if (status === 409) setMessage('Vault unavailable. Check the vault directory or use Import to add files.')
       else setMessage('Search failed. Check the local server and try again.')
     } finally {
       if (!controller.signal.aborted) setBusy(false)
@@ -190,21 +193,25 @@ function Search({ read }) {
       <p>{results ? 'Try fewer words or a different spelling.' :
         'Search by keyword to see saved text and its source citation.'}</p>
     </section>}
-    {results?.map(hit => <button key={hit.citation_id} className="hit" onClick={() => setSelected(hit)}>
+    {results?.map(hit => <button key={hit.citation_id} className="hit" onClick={() => onPassage(hit)}>
       <span className="citation"><Icon name="file" />{hit.citation}</span>
       <span className="excerpt" dir="auto">{hit.excerpt}</span>
       <span className="open">Full passage <Icon name="arrow" /></span>
     </button>)}
-    {selected && <Passage hit={selected} read={read} close={() => setSelected(null)} />}
   </main>
 }
 
 function App() {
   const [session, setSession] = useState(null)
+  const [screen, setScreen] = useState('Search')
+  const [revision, setRevision] = useState(0)
+  const [selected, setSelected] = useState(null)
   const [expired, setExpired] = useState(false)
   const [generation, setGeneration] = useState(0)
   function lock(timeout = false) {
     setSession(null)
+    setSelected(null)
+    setScreen('Search')
     setExpired(timeout)
     setGeneration(n => n + 1)
   }
@@ -214,26 +221,43 @@ function App() {
     return () => window.removeEventListener('pagehide', forget)
   }, [])
 
-  function open(token) {
-    async function read(path, signal) {
+  function open(token, { roots, csrf_token: csrf }) {
+    async function call(path, signal, write = false) {
       try {
-        if (decodeURIComponent(path).includes(token)) throw 'secret'
-        return await request(path, token, signal)
+        const decoded = decodeURIComponent(path)
+        if (decoded.includes(token) || decoded.includes(csrf)) throw 'secret'
+        return await request(path, token, signal, write ? csrf : undefined)
       } catch (status) {
         if (status === 401 && !signal.aborted) lock(true)
         throw status
       }
     }
-    setSession({ read })
+    function importRoot(id, signal) {
+      if (!csrf || !roots.some(root => root.id === id)) throw 403
+      return call('import/' + encodeURIComponent(id), signal, true)
+    }
+    setSession({ roots, read: call, importRoot })
   }
 
   return <>
     <header>
       <div className="brand"><img src="/assets/mark.svg" alt="" width="36" height="36" />CiteStash</div>
+      {session && <nav aria-label="Vault">
+        {['Search', 'Import', 'History'].map(name =>
+          <button key={name} aria-label={name === 'Search' ? 'Vault search' : name}
+            aria-current={screen === name ? 'page' : undefined}
+            onClick={() => setScreen(name)}>{name}</button>)}
+      </nav>}
       <div className="status"><span className="dot" /> Local only</div>
       {session && <button className="secondary" onClick={() => lock()}><Icon name="lock" />Lock vault</button>}
     </header>
-    {session ? <Search read={session.read} /> : <Unlock key={generation} onOpen={open} expired={expired} />}
+    {session ? <>
+      {screen === 'Search' && <Search read={session.read} onPassage={setSelected} />}
+      <ImportScreen active={screen === 'Import'} roots={session.roots} importRoot={session.importRoot}
+        onChange={() => setRevision(n => n + 1)} />
+      {screen === 'History' && <History key={revision} read={session.read} onPassage={setSelected} />}
+      {selected && <Passage hit={selected} read={session.read} close={() => setSelected(null)} />}
+    </> : <Unlock key={generation} onOpen={open} expired={expired} />}
   </>
 }
 

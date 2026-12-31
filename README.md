@@ -169,7 +169,7 @@ cd frontend
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build
 cd ..
-citestash serve --vault ./vault
+citestash serve --vault ./vault --root ./notes
 ```
 
 Open the exact loopback URL printed in the terminal. Paste the session
@@ -180,8 +180,19 @@ token itself. No browser extension or AI client is needed.
 
 Search returns up to 50 matching passages from current, present sources.
 Select a result to read the full saved text and copy its readable citation
-and ID. Use Escape or the close button to return to results. Import files
-through the CLI before searching.
+and ID. Use Escape or the close button to return to results.
+
+In **Import**, choose a folder authorized when starting the server. Repeat
+`--root` for more folders or omit it to disable browser imports. The server
+must be able to read each folder. You can switch screens during a scan.
+An incomplete scan keeps successful changes and skips deletion marking.
+Check the reasons in the report, correct the issues, then retry. Locking
+or refreshing discards the report and does not cancel a server-side scan.
+
+In **History**, filter by source status, select **Versions**, then **View
+passages** to open a saved citation, including for deleted or failed sources.
+A failed first import may have no saved version. Only the extracted evidence
+is saved. CiteStash cannot recover an original file from history.
 
 FastAPI serves the shell and local assets from the same origin as the API.
 The built app runs offline, without a Vite server, external fonts or analytics.
@@ -217,18 +228,19 @@ new authorization. The first import can create the vault.
 | Method and path                   | Result                                                                                                  |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `GET /api/session`                | Per-launch CSRF token and root names with opaque IDs                                                    |
-| `POST /api/import/{root_id}`      | Scan completion, file counts and up to 100 notices                                                      |
+| `POST /api/import/{root_id}`      | Completion, counts, up to 100 notices prioritizing failures, and number omitted |
 | `GET /api/search?q=quartz`        | Current cited excerpts by default. Add `history=true` to include previous versions and deleted sources  |
 | `GET /api/passages/{citation_id}` | Saved passage text, locator, version and status                                                         |
-| `GET /api/sources`                | Relative source names, states and last saved version IDs                                                |
+| `GET /api/sources`                | Relative source names and last saved version IDs. Filter by `state` (present, failed, deleted or pending) |
 | `GET /api/history/{version_id}`   | Revisions of the same source, newest first, with parser versions and first citation IDs where available |
+| `GET /api/versions/{version_id}/passages` | Cited excerpts in saved passage order, including historical versions |
 
 The bodyless import POST requires both `Origin: http://127.0.0.1:8765`
 (use the actual port) and `X-CSRF-Token: <csrf_token>`. The Host header must
 match the listener including its port. Reads accept an absent Origin or
 the exact local origin. Proxy headers and cross-site requests are rejected.
-Search, source and history responses accept `limit` from 1 to 100. Sources
-and history also accept a zero-based `offset`.
+Search, sources, history and version passage lists accept `limit` from 1 to 100.
+All except search also accept a zero-based `offset`.
 
 Document markup is escaped in JSON and decodes to the saved text. Treat
 decoded text as untrusted and display it only as plain text. The API does
