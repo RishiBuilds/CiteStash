@@ -345,7 +345,23 @@ def main() -> int:
         action="store_true",
         help="Replace an existing closed vault after verification",
     )
+    mcp = commands.add_parser(
+        "mcp", help="Serve read-only evidence tools over MCP stdio"
+    )
+    mcp.add_argument("--vault", type=Path, help="Existing vault directory")
     args = parser.parse_args()
+    if args.command == "mcp":
+        try:
+            vault = _local_directory(args.vault or _default_vault(), existing=True)
+            with open_vault(vault, read_only=True):
+                pass
+        except (OSError, ValueError, VaultError, sqlite3.Error):
+            print("Cannot open the existing vault read-only", file=sys.stderr)
+            return 1
+        from .mcp_server import run
+
+        run(vault)
+        return 0
     if args.command == "restore":
         return _restore(args)
     if args.command == "backup":
