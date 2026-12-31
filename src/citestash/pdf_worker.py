@@ -41,7 +41,7 @@ def parse(max_pages, max_output):
     from io import BytesIO
 
     from pypdf import PdfReader
-    from pypdf.errors import DependencyError, FileNotDecryptedError
+    from pypdf.errors import DependencyError, FileNotDecryptedError, PyPdfError
 
     try:
         with PdfReader(BytesIO(sys.stdin.buffer.read()), strict=True) as reader:
@@ -70,13 +70,27 @@ def parse(max_pages, max_output):
         return ENCRYPTED
     except MemoryError:
         return MEMORY_LIMIT
-    except Exception:  
+    except (
+        PyPdfError,
+        ValueError,
+        TypeError,
+        LookupError,
+        OverflowError,
+        RecursionError,
+    ):
         return CORRUPT
 
 
 if __name__ == "__main__":
+    setup_errors = (OSError, ValueError, AttributeError, ImportError)
+    if os.name == "nt":
+        try:
+            import pywintypes
+        except ImportError:
+            sys.exit(UNAVAILABLE)
+        setup_errors += (pywintypes.error,)
     try:
         _job = limit_memory()
-    except Exception:  
+    except setup_errors:
         sys.exit(UNAVAILABLE)
     sys.exit(parse(int(sys.argv[1]), int(sys.argv[2])))
