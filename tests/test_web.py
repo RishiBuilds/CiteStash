@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from citestash.vault import open_vault
 from citestash.web import create_app
 
 HOST = "127.0.0.1:8765"
@@ -219,6 +221,79 @@ class WebTests(unittest.TestCase):
             ).status_code,
             404,
         )
+
+    def test_live_cli_blocks_web_and_second_cli_until_forced_exit(self):
+        self.ingest()
+        hit = self.get("/api/search?q=quartz")[0]
+        self.note.unlink()
+        script = """
+import sys
+from pathlib import Path
+from citestash import scans
+from citestash.cli import main
+original = scans._files
+def paused(root):
+    Path("ready").touch()
+    sys.stdin.read()
+    yield from original(root)
+scans._files = paused
+raise SystemExit(main())
+"""
+        args = ["import", str(self.root), "--vault", str(self.vault)]
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", script, *args],
+            cwd=self.base,
+            stdin=subprocess.PIPE,
+        ) as child:
+            try:
+                deadline = time.monotonic() + 20
+                while not (self.base / "ready").exists():
+                    self.assertIsNone(child.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.05)
+                blocked = self.client.post(self.path, headers=self.write)
+                self.assertEqual(blocked.status_code, 409)
+                self.assertIn("Import already running", blocked.json()["detail"])
+                other = self.base / "other"
+                other.mkdir()
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        "from citestash.cli import main; raise SystemExit(main())",
+                        "import",
+                        str(other),
+                        "--vault",
+                        str(self.vault),
+                    ],
+                    cwd=self.base,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Import already running", result.stderr)
+                self.assertEqual(self.get("/api/search?q=quartz"), [hit])
+                with open_vault(self.vault, read_only=True) as db:
+                    self.assertEqual(
+                        db.execute("SELECT status FROM scans ORDER BY id").fetchall(),
+                        [("complete",), ("running",)],
+                    )
+            finally:
+                child.kill()
+                child.wait(timeout=10)
+        self.assertEqual(self.get("/api/sources")[0]["state"], "present")
+        self.assertEqual(self.ingest()["counts"]["deleted"], 1)
+        self.assertEqual(
+            self.get("/api/passages/" + hit["citation_id"])["body"], MARKUP
+        )
+        with open_vault(self.vault, read_only=True) as db:
+            self.assertEqual(
+                db.execute("SELECT status FROM scans ORDER BY id").fetchall(),
+                [("complete",), ("incomplete",), ("complete",)],
+            )
 
     def test_real_cli_listener(self):
         child = subprocess.Popen(

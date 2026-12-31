@@ -15,7 +15,13 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from .ingestion import failure_reason, import_folder, local_directory, validate_root
+from .ingestion import (
+    ImportBusy,
+    failure_reason,
+    import_folder,
+    local_directory,
+    validate_root,
+)
 from .scans import FileCounts, _identity
 from .search import _EVIDENCE, _FIELDS, _result, fetch_passage, search
 from .vault import VaultError, open_vault
@@ -240,6 +246,8 @@ def create_app(vault: Path, roots: list[Path], port: int, session: str) -> FastA
                     "omitted_notices": omitted,
                 }
             )
+        except ImportBusy as exc:
+            raise HTTPException(409, str(exc)) from exc
         finally:
             importing.release()
 

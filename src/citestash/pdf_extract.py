@@ -10,6 +10,7 @@ from time import monotonic
 
 from PIL import Image
 
+from . import pdf_worker
 from .hashing import extraction_fingerprint
 from .image_ocr import DPI, MAX_PIXELS, OCR, TIMEOUT, OCRError
 from .pdf_render import PIXEL_LIMIT
@@ -17,6 +18,7 @@ from .revisions import Passage
 from .scans import ExtractionNotice, Extractor
 
 MAX_PAGES = 500
+MAX_PARSE_SECONDS = 30
 MAX_OCR_PAGES = 50
 MAX_FILE_PIXELS = 250_000_000
 MAX_OCR_SECONDS = 120
@@ -117,34 +119,50 @@ class _Budget:
             )
 
 
-def extract_pdf(data: bytes, *, ocr: OCR) -> Iterator[Passage | ExtractionNotice]:
-    from pypdf import PdfReader
-    from pypdf.errors import DependencyError, FileNotDecryptedError
-
+def _native_pages(data):
     try:
-        with PdfReader(BytesIO(data), strict=True) as reader:
-            if reader.is_encrypted:
-                raise EncryptedPDFError("encrypted PDF")
-            count = len(reader.pages)
-            if not count:
-                raise CorruptPDFError("PDF has no pages")
-            if count > MAX_PAGES:
-                raise PDFLimitError(f"PDF exceeds {MAX_PAGES} physical pages")
-            budget = _Budget()
-            for number, page in enumerate(reader.pages, start=1):
-                body = page.extract_text()
-                if body.strip():
-                    yield Passage(body, {"type": "page", "page": number}, "pdf")
-                else:
-                    yield from budget.recognize(
-                        data, number, count, page.user_unit, ocr
-                    )
-    except PDFError:
-        raise
-    except (DependencyError, FileNotDecryptedError) as exc:
-        raise EncryptedPDFError("encrypted PDF") from exc
-    except Exception as exc:
-        raise CorruptPDFError("corrupt or unsupported PDF") from exc
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "citestash.pdf_worker",
+                str(MAX_PAGES),
+                str(pdf_worker.MAX_OUTPUT),
+            ],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=MAX_PARSE_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PDFLimitError("PDF parsing exceeded the time limit") from exc
+    if result.returncode == pdf_worker.ENCRYPTED:
+        raise EncryptedPDFError("encrypted PDF")
+    if result.returncode == pdf_worker.TOO_MANY_PAGES:
+        raise PDFLimitError(f"PDF exceeds {MAX_PAGES} physical pages")
+    if result.returncode == pdf_worker.MEMORY_LIMIT:
+        raise PDFLimitError("PDF parsing exceeded the memory limit")
+    if result.returncode == pdf_worker.OUTPUT_LIMIT:
+        raise PDFLimitError("PDF exceeds the native text output limit")
+    if result.returncode == pdf_worker.UNAVAILABLE:
+        raise PDFError("Cannot enforce PDF memory limit")
+    if result.returncode == pdf_worker.CORRUPT:
+        raise CorruptPDFError("corrupt or unsupported PDF")
+    if result.returncode or not result.stdout:
+        raise PDFError("PDF parser failed")
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+def extract_pdf(data: bytes, *, ocr: OCR) -> Iterator[Passage | ExtractionNotice]:
+    pages = _native_pages(data)
+    budget = _Budget()
+    for number, (body, unit) in enumerate(pages, start=1):
+        if body.strip():
+            yield Passage(body, {"type": "page", "page": number}, "pdf")
+        else:
+            yield from budget.recognize(data, number, len(pages), unit, ocr)
 
 
 def pdf_extractor(ocr: OCR) -> Extractor:
@@ -154,7 +172,7 @@ def pdf_extractor(ocr: OCR) -> Extractor:
     return Extractor(
         extraction_fingerprint(
             file_format="pdf",
-            extractor=2,
+            extractor=3,
             parsers={
                 "pypdf": version("pypdf"),
                 "pypdfium2": version("pypdfium2"),
@@ -168,6 +186,9 @@ def pdf_extractor(ocr: OCR) -> Extractor:
                 "strict": True,
                 "unit": "physical-page",
                 "max_pages": MAX_PAGES,
+                "parse_seconds": MAX_PARSE_SECONDS,
+                "worker_memory_bytes": pdf_worker.MEMORY_BYTES,
+                "native_output_bytes": pdf_worker.MAX_OUTPUT,
                 "max_ocr_pages": MAX_OCR_PAGES,
                 "page_pixels": MAX_PIXELS,
                 "file_pixels": MAX_FILE_PIXELS,

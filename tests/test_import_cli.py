@@ -37,6 +37,17 @@ class ImportCliTests(unittest.TestCase):
             timeout=30,
         )
 
+    def test_import_rejects_linked_lock_without_touching_target(self):
+        self.vault.mkdir()
+        target = self.root / "notes.txt"
+        target.write_bytes(b"synthetic")
+        (self.vault / ".import.lock").hardlink_to(target)
+        result = self.invoke()
+        self.assert_summary(result, complete=False)
+        self.assertIn("Invalid import lock", result.stderr)
+        self.assertEqual(target.read_bytes(), b"synthetic")
+        self.assertFalse((self.vault / "vault.sqlite3").exists())
+
     def assert_summary(self, result, *, complete=True, **expected):
         self.assertEqual(result.returncode, 0 if complete else 1, result.stderr)
         status, *fields = result.stdout.strip().split()

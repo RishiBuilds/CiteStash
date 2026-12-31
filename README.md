@@ -28,6 +28,49 @@ flowchart LR
 2. **Index:** store the chunks and their source locations on your machine.
 3. **Retrieve:** return relevant passages with citations to the agent.
 
+## Import limits and interruption recovery
+
+Run one import per local vault. The CLI and web server share an OS lock
+on the vault's empty `.import.lock` file, including across different source
+folders. A competing CLI import exits with status 1 and a web import returns
+HTTP 409. Retry after the first finishes. Leave the lock file in place.
+The OS releases the lock when its owner exits. Use local storage with file
+locking support and close all users of a vault before replacing it.
+
+Imports are synchronous. The CLI waits for completion and the web server
+keeps the request open while the browser can switch screens. A disconnected
+browser may lose the report while the server continues. Check History before
+retrying. A stopped scan can leave successful revisions saved. Run another
+complete scan of the same root to reconcile missing sources.
+
+Native PDF extraction uses a separate process with a 30-second wall-clock
+budget and a 16 MiB ceiling on serialized page text and metadata. Each PDF
+parser and renderer process has a 512 MiB limit (Windows committed process
+memory or Linux virtual address space). These are per-worker limits.
+The importer and Tesseract have separate resource usage. The existing
+120-second rendering and OCR budget per PDF still applies. A worker failure
+or limit violation fails the file, keeps older citations available and
+prevents deletion marking. The next import retries failed files. Updated
+PDF extraction settings cause a one-time re-extraction of unchanged PDFs.
+
+OCR runs only on pages without nonblank native text. Even a page number
+can prevent OCR of a scanned body. Check the original when verifying
+coverage. An unsuccessful search cannot establish that a page lacks text.
+
+### After a forced stop
+
+Handled failures clean up staged output. A process kill or power loss may
+leave **plaintext** evidence in a `.citestash-<id>.tmp` file beside an export
+or backup, or in a temporary directory holding `snapshot.sqlite3` or
+`vault.sqlite3`. Check the output directory, vault and its parent, and the
+system temporary directory. Keep these locations private.
+
+Stop all CiteStash operations first. Verify the intended output and any
+existing vault before removing a confirmed abandoned staging copy. Never
+delete by pattern or age alone. Keep uncertain files, SQLite journals,
+WAL and shared-memory files intact for recovery. CiteStash does not sweep
+temporary directories automatically because another operation may own them.
+
 ## Export cited evidence
 
 ```sh

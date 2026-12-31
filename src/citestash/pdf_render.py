@@ -2,6 +2,8 @@ import math
 import sys
 from contextlib import closing
 
+from .pdf_worker import limit_memory
+
 PIXEL_LIMIT = 2
 
 
@@ -26,4 +28,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _job = limit_memory()
     sys.exit(main())

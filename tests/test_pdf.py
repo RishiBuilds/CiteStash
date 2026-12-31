@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import sysconfig
 import unittest
 from io import BytesIO
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from citestash import pdf_worker
 from citestash.hashing import extraction_fingerprint
 from citestash.image_ocr import OCR, OCRError
 from citestash.pdf_extract import PDFLimitError, _render, pdf_extractor
@@ -351,6 +353,79 @@ class PDFTests(unittest.TestCase):
                             [c.args[1] for c in render.call_args_list], [2, 3]
                         )
                         self.assertEqual(engine.recognize.call_count, 2)
+
+    def test_worker_rejects_allocation_above_memory_budget(self):
+        probe = """
+from citestash.pdf_worker import limit_memory, MEMORY_BYTES
+job = limit_memory()
+try:
+    bytearray(MEMORY_BYTES + 1)
+except MemoryError:
+    print("bounded")
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", probe],
+            cwd=self.base,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "bounded")
+
+    def test_parser_limits_and_crash_never_publish_partial_evidence(self):
+        self.file.write_bytes(pdf("retained"))
+        self.run_cli("import", str(self.root))
+        self.file.write_bytes(pdf("partial", "x" * 2000))
+        with open_vault(self.vault) as db:
+            [old] = search(db, "retained")
+            for message, guard in [
+                ("time limit", patch("citestash.pdf_extract.MAX_PARSE_SECONDS", 0)),
+                ("output limit", patch("citestash.pdf_worker.MAX_OUTPUT", 100)),
+                (
+                    "memory limit",
+                    patch(
+                        "citestash.pdf_extract.subprocess.run",
+                        return_value=subprocess.CompletedProcess(
+                            [], pdf_worker.MEMORY_LIMIT
+                        ),
+                    ),
+                ),
+                (
+                    "parser failed",
+                    patch(
+                        "citestash.pdf_extract.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], -1, b"partial"),
+                    ),
+                ),
+            ]:
+                errors = []
+                with (
+                    self.subTest(message=message),
+                    guard,
+                    self.assertLogs("citestash.revisions", level="WARNING"),
+                ):
+                    result = scan_root(
+                        db,
+                        self.root,
+                        {".pdf": pdf_extractor(OCR(OLD, None))},
+                        max_bytes=16 * 1024 * 1024,
+                        report=lambda status, path, reason, log=errors: log.append(
+                            str(reason)
+                        ),
+                    )
+                    self.assertFalse(result.complete)
+                    self.assertEqual(result.counts.failed, 1)
+                    self.assertIn(message, errors[0])
+                    self.assertEqual(
+                        db.execute("SELECT count(*) FROM versions").fetchone()[0], 1
+                    )
+                    self.assertEqual(
+                        fetch_passage(db, old["citation_id"])["body"], "retained"
+                    )
+                    self.assertFalse(search(db, "partial", history=True))
+        retry = self.run_cli("import", str(self.root))
+        self.assertIn("updated=1", retry.stdout)
 
     def test_renderer_pixel_guard_and_timeout(self):
         data = pdf("")

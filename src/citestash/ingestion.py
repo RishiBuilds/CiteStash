@@ -1,6 +1,8 @@
 import json
 import os
+import stat
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from .csv_extract import CSV_EXTRACTORS, MalformedCSVError
@@ -16,10 +18,52 @@ from .pdf_extract import PDFError, pdf_extractor
 from .pptx_extract import PPTX_EXTRACTORS, PPTXError
 from .scans import FileCounts, ScanResult, scan_root
 from .text import TEXT_EXTRACTORS
-from .vault import open_vault
+from .vault import VaultError, open_vault
 from .xlsx_extract import XLSX_EXTRACTORS, XLSXError
 
 MAX_BYTES = 16 * 1024 * 1024
+
+
+class ImportBusy(VaultError):
+    pass
+
+
+@contextmanager
+def _import_lock(directory: Path):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / ".import.lock"
+    if path.is_symlink() or path.is_junction():
+        raise VaultError("Invalid import lock")
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size
+            or not os.path.samestat(info, path.lstat())
+        ):
+            raise VaultError("Invalid import lock")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
+            raise ImportBusy("Import already running for this vault") from exc
+        yield
+    finally:
+        os.close(fd)
 
 
 def default_vault() -> Path:
@@ -94,7 +138,7 @@ def import_folder(
 ) -> ScanResult:
     directory = local_directory(vault, existing=False)
     root = validate_root(folder, directory)
-    with open_vault(directory) as db:
+    with _import_lock(directory), open_vault(directory) as db:
         ocr = ocr_resolver(root, default_vault().parent / "tools" / "ocr")
         return scan_root(
             db,

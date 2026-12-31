@@ -21,6 +21,8 @@ secrets/
 
 vault/
 vaults/
+.import.lock
+.citestash-*.tmp
 backup/
 backups/
 *.csbackup
